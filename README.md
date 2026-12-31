@@ -4,9 +4,9 @@ Settings app for the Razer Naga V3 Pro on CachyOS and other Arch-based systems. 
 to the mouse directly, so it needs no OpenRazer driver and no background service.
 
 - Click any button on a picture of your mouse to change it
-- Remap the side, wheel, top and Hypershift buttons to keys, key combinations, mouse
+- Remap the side, wheel, top and ring-finger buttons to keys, key combinations, mouse
   buttons, media keys or macros, or turn them off
-- Hypershift: a second set of mappings while you hold the Hypershift button (or another)
+- Hypershift: a second set of mappings while you hold the ring-finger button (or another)
 - Macros: record keys or build them step by step; they play from the mouse itself
 - Profiles: save all settings under a name and switch between them from the top bar
 - Shows which side plate is attached and follows it when you swap

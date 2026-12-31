@@ -19,7 +19,7 @@ PLATE_12 = {f"Button {i + 1}": 0x40 + i for i in range(12)}
 PLATE_6 = {f"Button {i + 1}": 0x50 + i for i in range(6)}
 PLATE_2 = {"Front": 0x05, "Rear": 0x04}
 TOP = {"Wheel click": 0x03, "Wheel tilt left": 0x34, "Wheel tilt right": 0x35,
-       "Top front": 0x0B, "Top rear": 0x0C, "Hypershift button": 0x39}
+       "Top front": 0x0B, "Top rear": 0x0C, "Ring finger": 0x39}
 ALL_BUTTONS = [*PLATE_12.values(), *PLATE_6.values(), *PLATE_2.values(), *TOP.values()]
 # A mapping's key is the button id, plus this for what it does while Hypershift is held.
 HYPERSHIFT = 0x100

@@ -25,7 +25,8 @@ Reads use the write command plus 0x80. All commands use transaction id 0x1F.
 The macro, media and Hypershift formats have not been confirmed on a V3 Pro yet. Macros and
 mappings are read back after writing, and a button is only changed once its macro reads back
 correctly. Button 39 ships as `0C 01 01`, hold for
-Hypershift. Serpentis calls it the button behind the wheel; it may be the ring-finger button.
+Hypershift. On the V3 Pro that button sits under the ring finger
+(Serpentis calls 39 the button behind the wheel).
 
 Deliberately not used: formatting macro memory (06/0A). Not implemented: onboard profile
 slots (profiles are kept on the computer), Bluetooth, and polling above 1000 Hz.

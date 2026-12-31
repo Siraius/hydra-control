@@ -48,7 +48,7 @@ def test_media_and_off(window):
 def test_hypershift_view(window):
     w, t, page = window, window.transport, window.buttons
     page.layers.buttons[HYPERSHIFT].click()
-    assert "Hypershift button" in page.hint.text()
+    assert "ring finger button" in page.hint.text()
     click(page.stage, 0x40)
     page._set_key(["Ctrl"], "S")
     page.save.click()

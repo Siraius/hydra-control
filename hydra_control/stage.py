@@ -66,7 +66,7 @@ _TOP = {
     0x35: (_rounded(TX + 120, TY + 62, 9, 44, 4), "Wheel tilt right", 152),
     0x0B: (_rounded(TX + 97, TY + 142, 22, 26, 6), "Top front", 208),
     0x0C: (_rounded(TX + 97, TY + 174, 22, 26, 6), "Top rear", 264),
-    0x39: (None, "Hypershift button", 320),  # sources disagree on where it is
+    0x39: (_rounded(TX + 208, TY + 150, 11, 76, 5), "Ring finger", 320),
 }
 _LABEL_X, _LABEL_W, _LABEL_H = 752, 146, 48
 
@@ -76,7 +76,8 @@ def button_name(bid):
         return f"Side button {bid - 0x3F}"
     if 0x50 <= bid <= 0x55:
         return f"Side button {bid - 0x4F}"
-    return {0x05: "Front side button", 0x04: "Rear side button"}.get(bid) or _TOP[bid][1]
+    return {0x05: "Front side button", 0x04: "Rear side button",
+            0x39: "Ring finger button"}.get(bid) or _TOP[bid][1]
 
 
 class Stage(QWidget):
@@ -310,9 +311,12 @@ class Stage(QWidget):
             if part:
                 r = part.boundingRect()
                 # The left tilt line leaves from the top so it doesn't cross the wheel.
-                start = QPointF(r.center().x(), r.top()) if bid == 0x34 \
-                    else QPointF(r.right(), r.center().y())
+                start = {0x34: QPointF(r.center().x(), r.top()),
+                         0x39: QPointF(r.center().x(), r.bottom())}.get(
+                             bid, QPointF(r.right(), r.center().y()))
                 self._leader(p, bid, start, y)
+                if bid == 0x39:  # over the other lines, which pass beneath it
+                    self._key(p, part, self.current == bid, self.hover == bid)
             self._label(p, bid, y, name, self.buttons.get(bid))
 
     def _leader(self, p, target, start, y):

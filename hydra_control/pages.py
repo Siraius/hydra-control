@@ -239,7 +239,7 @@ class ButtonsPage(QWidget):
         self.stage.buttons = {k & 0xFF: a for k, a in self.current.items()
                               if k & HYPERSHIFT == self.layer}
         self.stage.update()
-        holders = [button_name(k).replace("Side", "side") for k, a in self.current.items()
+        holders = [button_name(k).lower() for k, a in self.current.items()
                    if k < HYPERSHIFT and actions.is_hypershift(a)]
         self.hint.setText(  # empty, not hidden, so the picture doesn't move
             "" if not self.layer else
