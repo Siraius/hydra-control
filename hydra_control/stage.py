@@ -48,14 +48,14 @@ def _plate(plate):
     if plate == 12:  # columns run front to back, numbers count upward
         for i in range(12):
             col, row = i // 3, 2 - i % 3
-            keys[0x40 + i] = _rounded(122 + col * 74, 170 + row * 63 - col * 3, 69, 58, 9)
+            keys[0x40 + i] = _rounded(122 + col * 74, 167 + row * 63, 69, 58, 9)
     elif plate == 6:
         for i in range(6):
             col, row = i % 3, i // 3
-            keys[0x50 + i] = _rounded(128 + col * 94, 178 + row * 80 - col * 4, 87, 73, 11)
+            keys[0x50 + i] = _rounded(128 + col * 94, 174 + row * 80, 87, 73, 11)
     else:
         for i, bid in enumerate((0x05, 0x04)):
-            keys[bid] = _rounded(130 + i * 138, 176 - i * 4, 131, 58, 14)
+            keys[bid] = _rounded(130 + i * 138, 174, 131, 58, 14)
     return keys
 
 
@@ -103,7 +103,7 @@ class Stage(QWidget):
         self.targets = {}  # id -> clickable shapes
         if self.lighting:
             self.targets = {
-                SIDE: [_rounded(110, 148, 316, 216, 22)],
+                SIDE: [_rounded(110, 155, 316, 208, 22)],
                 WHEEL: [_rounded(TX + 84, TY + 36, 48, 96, 14), self._label_rect(96)],
                 LOGO: [_rounded(TX + 60, TY + 288, 96, 50, 14), self._label_rect(322)]}
         else:
