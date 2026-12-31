@@ -2,8 +2,9 @@
 import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion)
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from . import actions, theme
@@ -68,6 +69,7 @@ _TOP = {
     0x0C: (_rounded(TX + 97, TY + 174, 22, 26, 6), "Top rear", 264),
     0x39: (_rounded(TX + 208, TY + 150, 11, 76, 5), "Ring finger", 320),
 }
+_LOGO_BAR = _rounded(TX + 82, TY + 311, 52, 5, 2.5)
 _LABEL_X, _LABEL_W, _LABEL_H = 752, 146, 48
 
 
@@ -95,8 +97,11 @@ class Stage(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("Lighting zones" if lighting else "Mouse buttons")
-        self.clock = QTimer(self, interval=40)
-        self.clock.timeout.connect(self.update)
+        self.clock = QTimer(self, interval=66)
+        self.clock.timeout.connect(lambda: self.update(self._glow_area))
+        # Lighting only: the still picture, and each glow's shape, drawn once and reused.
+        self._still = self._still_key = None
+        self._glows, self._glow_area = [], QRegion()
         self._layout()
 
     def _layout(self):
@@ -168,6 +173,92 @@ class Stage(QWidget):
     # Drawing
     def paintEvent(self, _):
         p = QPainter(self)
+        if not self.lighting:
+            self._paint_mouse(p)
+            return
+        self._prepare_lighting()
+        p.drawPixmap(0, 0, self._still)
+        for zone, offset, corner, shape in self._glows:
+            if color := self._glow(zone, offset):
+                p.setOpacity(color.alphaF())
+                color.setAlphaF(1)
+                p.drawPixmap(corner, self._tinted(shape, color))
+        animated = any(l.effect in (2, 3, 4) and l.brightness for l in self.lights.values())
+        if animated and not self.clock.isActive():
+            self.clock.start()
+        elif not animated and self.clock.isActive():
+            self.clock.stop()
+
+    def _pixmap(self, size):
+        ratio = self.devicePixelRatioF()
+        pixmap = QPixmap((size * ratio).toSize())
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(Qt.transparent)
+        return pixmap
+
+    def _lit(self, zone):
+        light = self.lights.get(zone)
+        return bool(light and light.effect and light.brightness)
+
+    def _prepare_lighting(self):
+        key = (self.size(), self.devicePixelRatioF(), self.plate, self.current, self.hover,
+               *map(self._lit, (SIDE, WHEEL, LOGO)))
+        if key == self._still_key:
+            return
+        self._still_key = key
+        self._still = self._pixmap(QSizeF(self.size()))
+        p = QPainter(self._still)
+        self._paint_mouse(p)
+        p.end()
+        parts = [(SIDE, path, 20) for path in self.keys.values()]
+        parts += [(WHEEL, _TOP[bid][0], 24) for bid in (0x34, 0x35)] + [(LOGO, _LOGO_BAR, 30)]
+        s, dx, dy = self._transform()
+        self._glows, self._glow_area = [], QRegion()
+        for zone, path, spread in parts:
+            if not self._lit(zone):
+                continue
+            r = path.boundingRect().adjusted(-spread, -spread, spread, spread)
+            corner = QPointF(math.floor(r.x() * s + dx), math.floor(r.y() * s + dy))
+            shape = self._pixmap(QSizeF(math.ceil(r.width() * s) + 1, math.ceil(r.height() * s) + 1))
+            p = QPainter(shape)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.translate(QPointF(dx, dy) - corner)
+            p.scale(s, s)
+            self._paint_glow_shape(p, path, spread, solid=zone == LOGO)
+            p.end()
+            offset = path.boundingRect().center().x() / 500 if zone == SIDE else 0
+            self._glows.append((zone, offset, corner, shape))
+            self._glow_area |= QRegion(QRectF(corner, shape.deviceIndependentSize()).toAlignedRect())
+
+    @staticmethod
+    def _paint_glow_shape(p, path, spread, solid):
+        """A lit part in white, ready to be tinted: soft light around it, then the part."""
+        white = QColor("white")
+        for i in range(5, 0, -1):  # widening translucent strokes
+            white.setAlphaF(0.09)
+            p.setPen(QPen(white, spread * i / 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(path)
+        p.setCompositionMode(QPainter.CompositionMode_Clear)
+        p.setPen(Qt.NoPen)
+        p.setBrush(Qt.black)
+        p.drawPath(path)
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        white.setAlphaF(1 if solid else 0.45)
+        p.setBrush(white)
+        if not solid:
+            p.setPen(QPen(Qt.white, 2))
+        p.drawPath(path)
+
+    @staticmethod
+    def _tinted(shape, color):
+        tinted = QPixmap(shape)
+        p = QPainter(tinted)
+        p.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        p.fillRect(tinted.rect(), color)
+        p.end()
+        return tinted
+
+    def _paint_mouse(self, p):
         p.setRenderHint(QPainter.Antialiasing)
         s, dx, dy = self._transform()
         p.translate(dx, dy)
@@ -178,11 +269,6 @@ class Stage(QWidget):
         p.setFont(theme.font(12))
         p.drawText(QRectF(14, 386, 460, 20), Qt.AlignCenter, "Left side, front of the mouse to the left")
         p.drawText(QRectF(TX, 430, 230, 20), Qt.AlignCenter, "Top")
-        animated = any(l.effect in (2, 3, 4) for l in self.lights.values())
-        if self.lighting and animated and not self.clock.isActive():
-            self.clock.start()
-        elif not animated and self.clock.isActive():
-            self.clock.stop()
 
     def hideEvent(self, e):
         self.clock.stop()
@@ -200,9 +286,9 @@ class Stage(QWidget):
 
     def _glow(self, zone, offset=0.0):
         """The color a zone shows right now, following its effect."""
-        light = self.lights.get(zone)
-        if not light or not light.effect or not light.brightness:
+        if not self._lit(zone):
             return None
+        light = self.lights[zone]
         t = time.monotonic()
         level = 0.25 + 0.75 * light.brightness / 255
         if light.effect in (3, 4):
@@ -214,16 +300,6 @@ class Stage(QWidget):
                 level *= 0.5 - 0.5 * math.cos(t * 1.8)
         c.setAlphaF(min(1, level))
         return c
-
-    @staticmethod
-    def _halo(p, path, color, spread):
-        """Soft light around a shape, built from widening translucent strokes."""
-        p.setBrush(Qt.NoBrush)
-        for i in range(5, 0, -1):
-            c = QColor(color)
-            c.setAlphaF(color.alphaF() * 0.09)
-            p.setPen(QPen(c, spread * i / 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.drawPath(path)
 
     def _paint_side(self, p):
         body = _side_body()
@@ -245,13 +321,9 @@ class Stage(QWidget):
             p.setBrush(QColor("#19272A"))
             p.drawRoundedRect(QRectF(140, 248, 250, 92), 30, 30)
         for i, (bid, path) in enumerate(self.keys.items()):
-            if self.lighting and (glow := self._glow(
-                    SIDE, path.boundingRect().center().x() / 500)):
-                self._halo(p, path, glow, 20)
-                self._key(p, path, False, False, glow)
-            else:
-                active = not self.lighting
-                self._key(p, path, active and bid == self.current, active and bid == self.hover)
+            active = not self.lighting
+            self._key(p, path, active and bid == self.current, active and bid == self.hover,
+                      active or not self._lit(SIDE))
             if self.lighting:
                 continue
             r = path.boundingRect()
@@ -284,24 +356,19 @@ class Stage(QWidget):
         p.setPen(QPen(QColor("#0F1A1C"), 1.5))
         for y in range(54, 118, 7):
             p.drawLine(QPointF(TX + 102, TY + y), QPointF(TX + 114, TY + y))
-        glow = self._glow(WHEEL) if self.lighting else None
         for bid in (0x34, 0x35):
             part = _TOP[bid][0]
-            if glow:
-                self._halo(p, part, glow, 24)
             self._key(p, part, not self.lighting and self.current == bid,
-                      not self.lighting and self.hover == bid, glow)
+                      not self.lighting and self.hover == bid,
+                      not self.lighting or not self._lit(WHEEL))
         for bid in (0x0B, 0x0C):
             self._key(p, _TOP[bid][0], not self.lighting and self.current == bid,
                       not self.lighting and self.hover == bid)
         # Logo light bar
-        bar = _rounded(TX + 82, TY + 311, 52, 5, 2.5)
-        glow = self._glow(LOGO) if self.lighting else None
-        if glow:
-            self._halo(p, bar, glow, 30)
-        p.setPen(Qt.NoPen)
-        p.setBrush(glow or QColor("#465E63"))
-        p.drawPath(bar)
+        if not self.lighting or not self._lit(LOGO):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#465E63"))
+            p.drawPath(_LOGO_BAR)
         if self.lighting:
             for zone, name, y, x in ((WHEEL, "Scroll wheel", 96, 132), (LOGO, "Logo", 322, 156)):
                 self._leader(p, zone, QPointF(TX + x, TY + (84 if zone == WHEEL else 313)), y)
@@ -350,19 +417,15 @@ class Stage(QWidget):
             p.drawPath(self.targets[zone][0])
 
     @staticmethod
-    def _key(p, path, selected, hover, glow=None):
+    def _key(p, path, selected, hover, unlit=True):
+        """A key; a lit one is only its dark base, for the glow to go on."""
         fill = QColor(theme.HOVER if hover else theme.RAISED)
         edge = QColor("#3C5358")
         if selected:
             fill, edge = QColor("#4A2D27"), QColor(theme.ACCENT)
-        if glow:
-            edge = glow
-            fill = QColor(glow)
-            fill.setAlphaF(glow.alphaF() * 0.45)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#101A1C"))
-            p.drawPath(path)
-        p.setPen(QPen(edge, 2 if selected or glow else 1))
+        if not unlit:
+            fill = edge = QColor("#101A1C")
+        p.setPen(QPen(edge, 2 if selected else 1))
         p.setBrush(fill)
         p.drawPath(path)
 

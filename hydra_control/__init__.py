@@ -1,2 +1,2 @@
 """Hydra Control: settings app for the Razer Naga V3 Pro on Linux."""
-__version__ = "0.5.1"
+__version__ = "0.5.2"

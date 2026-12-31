@@ -4,7 +4,7 @@ import time
 import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -235,3 +235,31 @@ def test_plate_check_is_silent_when_asleep(window):
 
 def page_attached(w):
     return w.buttons.attached
+
+
+def test_lighting_preview_only_redraws_the_glow(window, monkeypatch):
+    stage = window.lighting.stage
+    window.pages.setCurrentWidget(window.lighting)
+    wait(stage.clock.isActive)
+    now = [1.0]
+    monkeypatch.setattr("hydra_control.stage.time.monotonic", lambda: now[0])
+    first = stage.grab().toImage()
+    still = stage._still
+    now[0] = 3.0
+    second = stage.grab().toImage()
+    assert first != second and stage._still is still
+    # Everything outside the area that gets repainted has to stay the same.
+    ratio = first.devicePixelRatio()
+    for y in range(0, stage.height(), 7):
+        for x in range(0, stage.width(), 7):
+            if not stage._glow_area.contains(QPoint(x, y)):
+                at = QPoint(int(x * ratio), int(y * ratio))
+                assert first.pixel(at) == second.pixel(at)
+    # A resize or another plate makes a new picture; no light, no animation.
+    stage.set_plate(6)
+    stage.grab()
+    assert stage._still is not still
+    window.lighting.link.setChecked(True)
+    window.lighting._change(effect=0)
+    stage.grab()
+    assert not stage.clock.isActive() and stage._glow_area.isEmpty()
