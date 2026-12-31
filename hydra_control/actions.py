@@ -66,6 +66,13 @@ def parse_keyboard(action):
     return [m for m, bit in MODIFIERS.items() if action[2] & bit], USAGE_NAME[action[3]]
 
 
+def same(a, b):
+    """Equal in effect; the mouse stores plain keys with either of two length bytes."""
+    if a is None or b is None:
+        return a is b
+    return a == b or (a[0] == b[0] == KEYBOARD and a[2:4] == b[2:4])
+
+
 def describe(action):
     if action is None:
         return "Unavailable"

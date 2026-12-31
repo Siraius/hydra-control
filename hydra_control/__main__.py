@@ -27,7 +27,7 @@ def print_status(open_mouse):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="naga-tuner", description="Settings for the Razer Naga V3 Pro")
+    p = argparse.ArgumentParser(prog="hydra-control", description="Settings for the Razer Naga V3 Pro")
     p.add_argument("--demo", action="store_true", help="use a simulated mouse")
     p.add_argument("--status", action="store_true",
                    help="print the current settings and exit; changes nothing")
@@ -41,10 +41,12 @@ def main():
     except ImportError:
         print("Qt for Python is missing. Install it with: sudo pacman -S pyside6", file=sys.stderr)
         return 1
-    from .ui import MainWindow
+    from . import theme
+    from .window import MainWindow
     app = QApplication(sys.argv[:1])
-    app.setApplicationName("Naga Tuner")
-    app.setDesktopFileName("naga-tuner")
+    app.setApplicationName("Hydra Control")
+    app.setDesktopFileName("hydra-control")
+    theme.apply(app)
     window = MainWindow(open_mouse, None if args.demo else backup.default_path())
     window.show()
     return app.exec()

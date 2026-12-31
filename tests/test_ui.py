@@ -1,106 +1,196 @@
+import time
+
 import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from naga_tuner import actions, backup
-from naga_tuner.demo import DemoTransport
-from naga_tuner.mouse import Mouse, MouseNotFound
-from naga_tuner.ui import ButtonDialog, MainWindow
+from hydra_control import actions, backup, theme
+from hydra_control.demo import DemoTransport
+from hydra_control.mouse import Mouse, MouseNotFound
+from hydra_control.window import MainWindow
 
 
 def wait(condition):
-    for _ in range(500):
-        if condition():
-            return
-        QTest.qWait(10)
-    pytest.fail("timed out")
+    # Not QTest.qWait: it holds Python's global lock and starves the mouse thread.
+    end = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < end, "timed out"
+        QApplication.processEvents()
+        time.sleep(0.002)
+
+
+def app():
+    a = QApplication.instance() or QApplication([])
+    theme.apply(a)
+    return a
 
 
 @pytest.fixture
 def window(tmp_path):
-    app = QApplication.instance() or QApplication([])
+    app()
     t = DemoTransport()
     w = MainWindow(lambda: Mouse(t, sleep=lambda _: None), tmp_path / "backup.json")
     w.transport = t
     w.show()
-    wait(w.tabs.isEnabled)
+    wait(lambda: not w.busy)
     yield w
     w.close()
-    app.processEvents()
+
+
+def settle(w):
+    wait(lambda: not w.busy)
+
+
+def click(stage, target):
+    s, dx, dy = stage._transform()
+    c = stage.targets[target][0].boundingRect().center()
+    QTest.mouseClick(stage, Qt.LeftButton, pos=QPointF(c.x() * s + dx, c.y() * s + dy).toPoint())
 
 
 def test_loads(window):
-    assert "78%" in window.battery.text()
-    assert window.pointer.rows[2][0].isChecked()
+    assert window.connected and window.battery.text() == "78%"
+    assert window.pointer.active == 2 and not window.pointer.apply.isEnabled()
 
 
-def test_apply_everything(window):
-    w, t = window, window.transport
-    w.pointer.rows[0][1].setValue(1234)
-    w.pointer._emit_dpi()
-    wait(w.tabs.isEnabled)
-    assert t.values[4, 6][4:6] == [1234 >> 8, 1234 & 255]
-    w.scroll.mode.setCurrentIndex(1)
-    w.scroll.apply.emit(1, True, True)
-    wait(w.tabs.isEnabled)
-    assert t.values[2, 0x17][:2] == [1, 1]
-    w.lighting.effect.setCurrentText("Static")
-    w.lighting._set_color((255, 0, 128))
-    w.lighting.all.click()
-    wait(w.tabs.isEnabled)
-    assert all(e[:7] == [1, 0, 0, 1, 255, 0, 128] for e in t.effects.values())
+def test_every_button_can_be_clicked(window):
+    page = window.buttons
+    seen = set()
+    for plate in (12, 6, 2):
+        page.plate.buttons[plate].click()
+        QApplication.processEvents()
+        for bid in page.stage.targets:
+            click(page.stage, bid)
+            assert page.stage.current == bid
+            seen.add(bid)
+    assert seen == set(page.current)
 
 
 def test_assign_and_restore(window, monkeypatch):
-    w, t = window, window.transport
-    original = t.buttons[1, 0x40]
-    w.buttons.assign.emit(0x40, actions.keyboard("F13"))
-    wait(w.tabs.isEnabled)
-    assert "F13" in w.buttons.widgets[0x40].text()
-    assert backup.load(w.backup_path)[0x40] == original
+    w, t, page = window, window.transport, window.buttons
+    original = t.buttons[1, 0x44]
+    click(page.stage, 0x44)
+    assert page.title.text() == "Side button 5" and not page.save.isEnabled()
+    page._set_key(["Ctrl", "Shift"], "Z")
+    page.save.click()
+    settle(w)
+    assert actions.describe(t.buttons[1, 0x44]) == "Ctrl+Shift+Z"
+    assert not page.save.isEnabled()
+    assert backup.load(w.backup_path)[0x44] == original
     monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.Yes)
     w._restore()
-    wait(w.tabs.isEnabled)
-    assert t.buttons[1, 0x40] == original
+    settle(w)
+    assert t.buttons[1, 0x44] == original
+
+
+def test_mouse_and_default_actions(window):
+    w, t, page = window, window.transport, window.buttons
+    click(page.stage, 0x40)
+    page.kind.buttons["mouse"].click()
+    assert not page.save.isEnabled()  # nothing picked yet
+    page.mouse_buttons["Back"].click()
+    page.save.click()
+    settle(w)
+    assert actions.describe(t.buttons[1, 0x40]) == "Back"
+    page.kind.buttons["default"].click()
+    page.save.click()
+    settle(w)
+    assert t.buttons[1, 0x40] == actions.factory(0x40)
 
 
 def test_capture_by_scan_code(window):
-    d = ButtonDialog("x", 0x40, actions.factory(0x40), window)
-    d.show()
+    page = window.buttons
     for evdev, key, mods in ((46, Qt.Key_C, Qt.ControlModifier), (15, Qt.Key_Tab, Qt.AltModifier)):
-        d.capture.setChecked(True)
-        QApplication.sendEvent(d.capture, QKeyEvent(QEvent.KeyPress, key, mods, evdev + 8, 0, 0))
-        assert not d.capture.isChecked()
-    assert actions.describe(d.action()) == "Alt+Tab"
-    d.close()
+        page.capture.setChecked(True)
+        QApplication.sendEvent(page.capture, QKeyEvent(QEvent.KeyPress, key, mods, evdev + 8, 0, 0))
+        assert not page.capture.isChecked()
+    assert actions.describe(page.draft()) == "Alt+Tab" == page.capture.text()
 
 
-def test_sleep_and_unplug(window):
+def test_dpi(window):
+    w, t, page = window, window.transport, window.pointer
+    page.track.moved.emit(0, 1250)
+    page._remove()
+    page._use(0)
+    page.apply.click()
+    settle(w)
+    assert t.values[4, 6][:3] == [1, 1, 4]
+    assert t.values[4, 6][4:6] == [1250 >> 8, 1250 & 255]
+    page._add()
+    assert page.stages[-1] == (6400, 6400)
+    page.discard.click()
+    assert len(page.stages) == 4 and not page.apply.isEnabled()
+
+
+def test_dpi_track_positions(window):
+    track = window.pointer.track
+    track.resize(800, 112)
+    for dpi in (100, 400, 1600, 50000):
+        assert track.dpi_at(track._x(dpi)) == dpi
+
+
+def test_scroll_and_polling(window):
+    w, t = window, window.transport
+    w.scroll.modes[1].click()
+    w.scroll.reel.click()
+    w.pointer.poll.buttons[500].click()
+    settle(w)
+    assert t.values[2, 0x30][:2] == [1, 1] and t.values[2, 0x17][:2] == [1, 1]
+    assert t.values[0, 5] == [2]
+
+
+def test_lighting(window):
+    w, t, page = window, window.transport, window.lighting
+    w.pages.setCurrentWidget(page)
+    QApplication.processEvents()
+    click(page.stage, 4)
+    page.effects[1].click()
+    page._change(color=(255, 0, 128))
+    page.save.click()
+    settle(w)
+    assert t.effects[4][:7] == [1, 0, 0, 1, 255, 0, 128]
+    assert t.effects[5][0] == 3  # other zones untouched
+    page.link.setChecked(True)
+    page._change(brightness=10)
+    page.save.click()
+    settle(w)
+    assert set(t.brightness.values()) == {10}
+
+
+def test_failed_change_is_shown_and_undone(window):
     w, t = window, window.transport
     t.asleep = True
-    w.pointer.apply_poll.emit(500)
-    wait(w.tabs.isEnabled)
-    assert "isn't answering" in w.statusBar().currentMessage()
-    t.asleep = False
+    w.pointer.poll.buttons[125].click()
+    settle(w)
+    assert "isn't answering" in w.toast.text()
+    assert w.connected and w.pointer.poll.value() == 1000
+
+
+def test_unplug_then_reconnect(window):
+    w, t = window, window.transport
+    real = t.send
 
     def gone(_):
         raise OSError(19, "No such device")
     t.send = gone
     w.refresh()
-    wait(w.refresh_button.isEnabled)
-    assert not w.connected and not w.tabs.isEnabled()
+    settle(w)
+    assert not w.connected and "Lost the connection" in w.welcome_text.text()
+    t.send = real
+    w.retry.click()
+    settle(w)
+    assert w.connected
 
 
 def test_no_mouse():
-    QApplication.instance() or QApplication([])
+    app()
 
     def nothing():
         raise MouseNotFound("No Naga V3 Pro found.")
     w = MainWindow(nothing)
-    wait(w.refresh_button.isEnabled)
-    assert "No Naga" in w.info.text() and not w.tabs.isEnabled()
+    settle(w)
+    assert "No Naga" in w.welcome_text.text() and not w.connected
     w.close()

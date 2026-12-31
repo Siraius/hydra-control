@@ -6,7 +6,7 @@ from pathlib import Path
 
 def default_path():
     base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(base) / "naga-tuner" / "original-buttons.json"
+    return Path(base) / "hydra-control" / "original-buttons.json"
 
 
 def save_once(buttons, path):

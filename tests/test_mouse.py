@@ -1,10 +1,10 @@
 import pytest
 
-from naga_tuner import actions, backup
-from naga_tuner.demo import DemoTransport
-from naga_tuner.mouse import (ALL_BUTTONS, Dpi, Light, Mouse, MouseAsleep, MouseError,
+from hydra_control import actions, backup
+from hydra_control.demo import DemoTransport
+from hydra_control.mouse import (ALL_BUTTONS, Dpi, Light, Mouse, MouseAsleep, MouseError,
                               build_report)
-from naga_tuner.transport import _ioc, find_nodes
+from hydra_control.transport import _ioc, find_nodes
 
 
 @pytest.fixture

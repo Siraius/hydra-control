@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Naga Tuner
+Name=Hydra Control
 Comment=Settings for the Razer Naga V3 Pro
-Exec=naga-tuner
-Icon=input-mouse
+Exec=hydra-control
+Icon=hydra-control
 Categories=Settings;HardwareSettings;
