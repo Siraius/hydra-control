@@ -15,6 +15,8 @@ def print_status(open_mouse):
         return 1
     print(f"Naga V3 Pro via {s.connection}, firmware {s.firmware}, "
           f"battery {s.battery}%{' charging' if s.charging else ''}")
+    plates = {None: "not reported", 0: "none attached"}
+    print(f"side plate: {plates.get(s.plate, f'{s.plate} buttons')}")
     for name in ("dpi", "poll_rate", "sleep_minutes", "scroll", "lights"):
         print(f"{name}: {getattr(s, name)}")
     for group, buttons in (("12-plate", PLATE_12), ("6-plate", PLATE_6),

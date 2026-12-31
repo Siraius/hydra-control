@@ -1,15 +1,17 @@
 """The main window and the thread that talks to the mouse."""
+import os
 import queue
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QSocketNotifier, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSizePolicy,
     QStackedWidget, QVBoxLayout, QWidget)
 
 from . import backup, theme
-from .mouse import MouseError
+from .mouse import MouseError, parse_plate_event
 from .pages import ButtonsPage, LightingPage, PointerPage, ScrollPage
+from .transport import find_event_node
 from .widgets import Battery, button, label
 
 
@@ -54,6 +56,46 @@ class Worker(QThread):
         if self._mouse:
             self._mouse.close()
         self._mouse = None
+
+
+class PlateWatcher(QObject):
+    """Hears the mouse announce that its side plate was swapped."""
+    swapped = Signal(int)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._fd = self._notifier = None
+
+    def start(self, path):
+        self.stop()
+        try:
+            self._fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError:
+            return  # the regular check still notices swaps
+        self._notifier = QSocketNotifier(self._fd, QSocketNotifier.Read, self)
+        self._notifier.activated.connect(self._read)
+
+    def stop(self):
+        if self._notifier:
+            self._notifier.setEnabled(False)
+            self._notifier.deleteLater()
+            os.close(self._fd)
+        self._fd = self._notifier = None
+
+    def _read(self, *_):
+        while self._fd is not None:
+            try:
+                data = os.read(self._fd, 64)
+            except BlockingIOError:
+                return
+            except OSError:
+                data = b""
+            if not data:  # unplugged
+                self.stop()
+                return
+            plate = parse_plate_event(data)
+            if plate is not None:
+                self.swapped.emit(plate)
 
 
 class MainWindow(QMainWindow):
@@ -105,6 +147,9 @@ class MainWindow(QMainWindow):
             lambda m: ([m.set_light(z, l) for z, l in v.items()], m.lights())[1],
             self.lighting.show_state, "Lighting saved"))
 
+        self.plate_events = 0
+        self.watcher = PlateWatcher(self)
+        self.watcher.swapped.connect(self._plate_event)
         self.worker = Worker(open_mouse)
         self.worker.done.connect(self._done)
         self.worker.failed.connect(self._failed)
@@ -233,8 +278,34 @@ class MainWindow(QMainWindow):
         self.ticks += 1
         if not self.connected:
             self.refresh()
-        elif self.ticks % 12 == 0:
+            return
+        self._check_plate()
+        if self.ticks % 12 == 0:
             self._submit(lambda m: (m.battery(), m.charging()), lambda r: self._show_battery(*r))
+
+    def _check_plate(self):
+        """Backup for a missed swap announcement; says nothing if the mouse is asleep."""
+        seen = self.plate_events
+
+        def job(m):
+            try:
+                return m.plate()
+            except MouseError:
+                return None
+
+        def finished(plate):
+            if plate is not None and seen == self.plate_events:
+                self._show_plate(plate)
+        self.worker.submit(job, finished)
+
+    def _plate_event(self, plate):
+        self.plate_events += 1
+        self._show_plate(plate)
+
+    def _show_plate(self, plate):
+        if plate != self.buttons.attached:
+            self.buttons.show_plate(plate)
+            self._notify(f"{plate}-button plate attached" if plate else "Side plate removed")
 
     def _show_battery(self, percent, charging):
         self.battery_icon.show_level(percent, charging)
@@ -245,6 +316,9 @@ class MainWindow(QMainWindow):
         self.info.setToolTip(f"Firmware {s.firmware}")
         self._show_battery(s.battery, s.charging)
         self.buttons.show_state(s.buttons)
+        self.buttons.show_plate(s.plate)
+        if path := find_event_node(s.connection):
+            self.watcher.start(path)
         self.pointer.show_dpi(s.dpi)
         self.pointer.show_poll(s.poll_rate)
         self.pointer.show_sleep(s.sleep_minutes)
@@ -263,6 +337,7 @@ class MainWindow(QMainWindow):
 
     def _failed(self, message, lost):
         if lost or not self.connected:
+            self.watcher.stop()
             self._set_connected(False)
             self.welcome_title.setText("Your mouse isn't connected")
             self.welcome_text.setText(message)
@@ -311,5 +386,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self.timer.stop()
+        self.watcher.stop()
         self.worker.stop()
         super().closeEvent(e)

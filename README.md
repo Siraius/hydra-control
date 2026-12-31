@@ -5,6 +5,7 @@ to the mouse directly, so it needs no OpenRazer driver and no background service
 
 - Click any button on a picture of your mouse to change it
 - Remap the side, wheel and top buttons to keys, key combinations or mouse buttons
+- Shows which side plate is attached and follows it when you swap
 - DPI stages, polling rate and sleep timer
 - Wheel feel, scroll acceleration and Smart Reel
 - Lighting per zone, and battery level

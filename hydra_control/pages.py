@@ -45,11 +45,17 @@ class ButtonsPage(QWidget):
         self.stage = Stage()
         self.plate = Segmented({"12 buttons": 12, "6 buttons": 6, "2 buttons": 2})
         self.plate.set_value(12)
-        self.plate.chosen.connect(self.stage.set_plate)
+        self.plate.chosen.connect(self._view)
         bar = QHBoxLayout()
         bar.addWidget(label("Side plate", "muted"))
         bar.addSpacing(12)
         bar.addWidget(self.plate)
+        bar.addSpacing(12)
+        self.attached = None
+        self.plate_note = label("", "muted")
+        self.show_attached = button("", "quiet", lambda: self._view(self.attached))
+        bar.addWidget(self.plate_note)
+        bar.addWidget(self.show_attached)
         bar.addStretch()
         left = QVBoxLayout()
         left.setContentsMargins(24, 20, 24, 16)
@@ -81,6 +87,7 @@ class ButtonsPage(QWidget):
         inspector.addWidget(restore)
         self.stage.selected.connect(self._load)
         self._load(self.stage.current)
+        self.show_plate(None)
 
     def _key_panel(self):
         panel = QWidget()
@@ -134,6 +141,28 @@ class ButtonsPage(QWidget):
             box.addWidget(b)
         box.addStretch()
         return panel
+
+    def _view(self, plate):
+        self.plate.set_value(plate)
+        self.stage.set_plate(plate)
+        self._note_plate()
+
+    def _note_plate(self):
+        elsewhere = bool(self.attached) and self.attached != self.stage.plate
+        self.show_attached.setVisible(elsewhere)
+        self.show_attached.setText(f"Show attached plate ({self.attached} buttons)")
+        self.plate_note.setVisible(self.attached is not None and not elsewhere)
+        self.plate_note.setText("Attached now" if self.attached else "No plate attached")
+        self.plate_note.setStyleSheet(f"color: {theme.GOOD}" if self.attached else "")
+
+    def show_plate(self, plate):
+        """Follow the plate on the mouse, unless that would drop an unsaved change."""
+        changed = plate != self.attached
+        self.attached = plate
+        editing_side = self.stage.current in self.stage.keys and self.save.isEnabled()
+        if changed and plate and not editing_side:
+            self._view(plate)
+        self._note_plate()
 
     def _set_key(self, modifiers, key):
         for m, b in self.mods.items():

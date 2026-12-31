@@ -1,3 +1,4 @@
+import os
 import time
 
 import pytest
@@ -194,3 +195,54 @@ def test_no_mouse():
     settle(w)
     assert "No Naga" in w.welcome_text.text() and not w.connected
     w.close()
+
+
+def test_plate_is_followed(window, tmp_path):
+    w, t, page = window, window.transport, window.buttons
+    assert page.attached == 12 and page.plate_note.text() == "Attached now"
+    # A swap announced by the mouse, through a real file descriptor.
+    fifo = tmp_path / "events"
+    os.mkfifo(fifo)
+    w.watcher.start(fifo)
+    fd = os.open(fifo, os.O_WRONLY)
+    os.write(fd, bytes([5, 0x0E, 4]))
+    wait(lambda: page.attached == 6)
+    assert page.stage.plate == 6 == page.plate.value() and "6-button" in w.toast.text()
+    # Looking at another plate offers the way back.
+    page.plate.buttons[2].click()
+    assert page.show_attached.isVisibleTo(page)
+    page.show_attached.click()
+    assert page.stage.plate == 6
+    # Unplugging closes the event channel quietly.
+    os.close(fd)
+    wait(lambda: w.watcher._fd is None)
+    # A missed announcement is caught by the regular check.
+    t.values[0, 0x39] = [1]
+    w._check_plate()
+    wait(lambda: page.attached == 2)
+    t.values[0, 0x39] = [0]
+    w._check_plate()
+    wait(lambda: page.attached == 0)
+    assert page.plate_note.text() == "No plate attached" and page.stage.plate == 2
+
+
+def test_swap_keeps_unsaved_change(window):
+    w, page = window, window.buttons
+    page._set_key(["Ctrl"], "K")
+    w._plate_event(6)
+    assert page.stage.plate == 12 and page.save.isEnabled()
+    assert page.show_attached.isVisibleTo(page)
+
+
+def test_plate_check_is_silent_when_asleep(window):
+    w = window
+    w.transport.asleep = True
+    w._check_plate()
+    done = []
+    w.worker.submit(lambda m: 1, done.append)
+    wait(lambda: done)
+    assert w.connected and page_attached(w) == 12 and not w.toast.isVisible()
+
+
+def page_attached(w):
+    return w.buttons.attached

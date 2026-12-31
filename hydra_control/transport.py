@@ -35,8 +35,8 @@ class HidrawTransport:
             self._fd = None
 
 
-def find_nodes(sys_root="/sys/class/hidraw", dev_root="/dev"):
-    """Return [(path, connection label)] best candidate first; cable before wireless."""
+def _scan(sys_root, dev_root):
+    """Return [(sort key, path, connection label, USB interface)] for this mouse."""
     found = []
     root = Path(sys_root)
     for entry in sorted(root.iterdir()) if root.is_dir() else []:
@@ -55,5 +55,16 @@ def find_nodes(sys_root="/sys/class/hidraw", dev_root="/dev"):
         except (OSError, ValueError):
             iface = -1
         order = (label != "Cable", iface != preferred, iface)
-        found.append((order, Path(dev_root) / entry.name, label))
-    return [(path, label) for _order, path, label in sorted(found)]
+        found.append((order, Path(dev_root) / entry.name, label, iface))
+    return sorted(found)
+
+
+def find_nodes(sys_root="/sys/class/hidraw", dev_root="/dev"):
+    """Return [(path, connection label)] best candidate first; cable before wireless."""
+    return [(path, label) for _order, path, label, _iface in _scan(sys_root, dev_root)]
+
+
+def find_event_node(connection, sys_root="/sys/class/hidraw", dev_root="/dev"):
+    """The interface where the mouse announces side plate swaps, or None."""
+    return next((path for _order, path, label, iface in _scan(sys_root, dev_root)
+                 if label == connection and iface == 1), None)

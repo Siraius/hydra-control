@@ -13,6 +13,8 @@ SCROLL_MODES = {"Tactile": 0, "Free spin": 1, "Precision tactile": 2}
 ZONES = {"Side buttons": 0x05, "Logo": 0x04, "Scroll wheel": 0x01}
 EFFECTS = {"Off": 0, "Static": 1, "Breathing": 2, "Color cycle": 3, "Wave": 4}
 
+# What the mouse reports as its side plate -> number of buttons (0: none attached)
+PLATE_CODES = {0x00: 0, 0x01: 2, 0x03: 12, 0x04: 6}
 PLATE_12 = {f"Button {i + 1}": 0x40 + i for i in range(12)}
 PLATE_6 = {f"Button {i + 1}": 0x50 + i for i in range(6)}
 PLATE_2 = {"Front": 0x05, "Rear": 0x04}
@@ -52,6 +54,7 @@ class State:
     firmware: str = ""
     battery: int | None = None
     charging: bool = False
+    plate: int | None = None  # 12, 6, 2, 0 when detached, None when not reported
     # Each settings section is None when the mouse wouldn't report it.
     dpi: Dpi | None = None
     poll_rate: int | None = None
@@ -80,6 +83,13 @@ def checksum(report):
 
 def _u16(value):
     return [value >> 8, value & 0xFF]
+
+
+def parse_plate_event(data):
+    """Buttons on the newly attached plate (0: removed), or None for other reports."""
+    if len(data) >= 3 and data[0] == 0x05 and data[1] == 0x0E:
+        return PLATE_CODES.get(data[2])
+    return None
 
 
 class Mouse:
@@ -149,6 +159,12 @@ class Mouse:
 
     def charging(self):
         return self.query(0x07, 0x84, 2)[1] == 1
+
+    def plate(self):
+        code = self.query(0x00, 0xB9, 1)[0]
+        if code not in PLATE_CODES:
+            raise MouseError(f"The mouse reported an unknown side plate ({code:02X}).")
+        return PLATE_CODES[code]
 
     # Pointer
     def dpi(self):
@@ -228,7 +244,8 @@ class Mouse:
 
     # Buttons
     def button(self, button_id):
-        return bytes(self.query(0x02, 0x8C, 10, [STORED, button_id, 0], echo=3)[3:10])
+        # The reply's layer byte repeats the last layer written, so it isn't compared.
+        return bytes(self.query(0x02, 0x8C, 10, [STORED, button_id, 0], echo=2)[3:10])
 
     def set_button(self, button_id, action):
         action = bytes(action)
@@ -274,5 +291,5 @@ class Mouse:
     def read_state(self):
         o = self._optional
         return State(self.transport.connection, self.firmware(), self.battery(),
-                     bool(o(self.charging)), o(self.dpi), o(self.poll_rate),
+                     bool(o(self.charging)), o(self.plate), o(self.dpi), o(self.poll_rate),
                      o(self.sleep_minutes), o(self.scroll), o(self.lights), self.buttons())

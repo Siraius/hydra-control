@@ -3,8 +3,9 @@ import pytest
 from hydra_control import actions, backup
 from hydra_control.demo import DemoTransport
 from hydra_control.mouse import (ALL_BUTTONS, Dpi, Light, Mouse, MouseAsleep, MouseError,
-                              build_report)
-from hydra_control.transport import _ioc, find_nodes
+                              build_report, checksum)
+from hydra_control.mouse import parse_plate_event
+from hydra_control.transport import _ioc, find_event_node, find_nodes
 
 
 @pytest.fixture
@@ -86,6 +87,35 @@ def test_stale_reply_is_not_accepted(mouse):
     assert mouse.button(0x41) == actions.factory(0x41)
 
 
+@pytest.mark.parametrize("code, plate", [(0, 0), (1, 2), (3, 12), (4, 6)])
+def test_plate(mouse, code, plate):
+    mouse.transport.values[0x00, 0x39] = [code]
+    assert mouse.plate() == plate == mouse.read_state().plate
+    assert parse_plate_event(bytes([5, 0x0E, code]) + bytes(13)) == plate
+
+
+def test_plate_unknown(mouse):
+    mouse.transport.values[0x00, 0x39] = [9]
+    assert mouse.read_state().plate is None
+    del mouse.transport.values[0x00, 0x39]
+    assert mouse.read_state().plate is None
+    for other in (b"", bytes([5, 2, 3]), bytes([4, 0x0E, 3]), bytes([5, 0x0E, 9])):
+        assert parse_plate_event(other) is None
+
+
+def test_button_reply_may_carry_another_layer(mouse):
+    t, real = mouse.transport, mouse.transport.receive
+
+    def receive():
+        r = bytearray(real())
+        r[10] = 1
+        r[88] = 0
+        r[88] = checksum(r)
+        return bytes(r)
+    t.receive = receive
+    assert mouse.button(0x41) == actions.factory(0x41)
+
+
 def test_key_table():
     assert len(actions.KEY_USAGE) == len(actions.USAGE_NAME) == len(actions.EVDEV_NAME)
     assert actions.KEY_USAGE["Z"] == 0x1D and actions.KEY_USAGE["F24"] == 0x73
@@ -111,5 +141,7 @@ def test_find_nodes(tmp_path):
         (entry / "device").symlink_to(hid)
     for args in ((0, 0xE8, 0), (1, 0xE8, 3), (2, 0x00A8, 0), (3, 0xE7, 1), (4, 0xE7, 0)):
         node(*args)
+    assert find_event_node("Cable", tmp_path / "class").name == "hidraw3"
+    assert find_event_node("Wireless", tmp_path / "class") is None
     assert [(p.name, c) for p, c in find_nodes(tmp_path / "class")] == [
         ("hidraw4", "Cable"), ("hidraw3", "Cable"), ("hidraw1", "Wireless"), ("hidraw0", "Wireless")]

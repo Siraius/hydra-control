@@ -14,7 +14,7 @@ class DemoTransport:
         self.buttons = {(layer, b): actions.factory(b) or special
                         for layer in (0, 1) for b in ALL_BUTTONS}
         self.values = {(0x00, 0x01): [1, 1], (0x07, 0x00): [0, 199], (0x07, 0x04): [0, 0],
-                       (0x00, 0x05): [1], (0x07, 0x03): [1, 0x2C],
+                       (0x00, 0x05): [1], (0x00, 0x39): [3], (0x07, 0x03): [1, 0x2C],
                        (0x02, 0x30): [1, 0], (0x02, 0x16): [1, 0], (0x02, 0x17): [1, 0],
                        (0x04, 0x05): [0, 6, 64, 6, 64, 0, 0]}
         stages = [1, 3, 5]
