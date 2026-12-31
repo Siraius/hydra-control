@@ -222,7 +222,7 @@ class ButtonsTab(QWidget):
         self.current.update(buttons)
         for bid, w in self.widgets.items():
             text = actions.describe(self.current.get(bid)).replace("&", "&&")
-            w.setText(f"{w.property('label')}\n{text}")
+            w.setText(f"{w.property('label')}\n→ {text}")
             w.setEnabled(bid in self.current)
 
 
