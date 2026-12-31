@@ -1,0 +1,115 @@
+import pytest
+
+from naga_tuner import actions, backup
+from naga_tuner.demo import DemoTransport
+from naga_tuner.mouse import (ALL_BUTTONS, Dpi, Light, Mouse, MouseAsleep, MouseError,
+                              build_report)
+from naga_tuner.transport import _ioc, find_nodes
+
+
+@pytest.fixture
+def mouse():
+    return Mouse(DemoTransport(), sleep=lambda _: None)
+
+
+def test_report_layout():
+    r = build_report(0x02, 0x0C, 10, [1, 0x40, 0, 2, 2, 1, 6])
+    assert len(r) == 90
+    assert r[:15] == bytes([0, 0x1F, 0, 0, 0, 10, 2, 0x0C, 1, 0x40, 0, 2, 2, 1, 6])
+    assert r[88] == 10 ^ 2 ^ 0x0C ^ 1 ^ 0x40 ^ 2 ^ 2 ^ 1 ^ 6
+
+
+def test_ioctl_numbers():
+    assert _ioc(6, 91) == 0xC05B4806 and _ioc(7, 91) == 0xC05B4807
+
+
+def test_state(mouse):
+    s = mouse.read_state()
+    assert (s.firmware, s.battery, s.poll_rate, s.sleep_minutes) == ("1.01", 78, 1000, 5)
+    assert s.dpi == Dpi([(d, d) for d in (400, 800, 1600, 3200, 6400)], 2)
+    assert set(s.buttons) == set(ALL_BUTTONS)
+
+
+def test_writes_round_trip(mouse):
+    dpi = Dpi([(400, 800), (50000, 50000)], 1)
+    mouse.set_dpi(dpi)
+    assert mouse.dpi() == dpi
+    for hz in (125, 500, 1000):
+        mouse.set_poll_rate(hz)
+        assert mouse.poll_rate() == hz
+    mouse.set_sleep_minutes(15)
+    mouse.set_scroll(2, True, False)
+    for effect in (1, 2):
+        light = Light(effect, (1, 2, 3), 99)
+        mouse.set_light(5, light)
+        assert mouse.light(5) == light
+    for effect in (0, 3, 4):
+        mouse.set_light(5, Light(effect))
+        assert mouse.light(5).effect == effect
+
+
+def test_button_writes_both_layers(mouse):
+    action = actions.keyboard("C", ["Ctrl", "Shift"])
+    mouse.set_button(0x40, action)
+    assert mouse.transport.buttons[1, 0x40] == mouse.transport.buttons[0, 0x40] == action
+    assert actions.describe(mouse.button(0x40)) == "Ctrl+Shift+C"
+
+
+@pytest.mark.parametrize("dpi", [Dpi([], 0), Dpi([(99, 99)], 0), Dpi([(50001, 800)], 0),
+                                 Dpi([(800, 800)], 1), Dpi([(800, 800)] * 6, 0)])
+def test_bad_dpi_never_sent(mouse, dpi):
+    with pytest.raises(ValueError):
+        mouse.set_dpi(dpi)
+    assert not mouse.transport.sent
+
+
+def test_asleep(mouse):
+    mouse.transport.asleep = True
+    with pytest.raises(MouseAsleep):
+        mouse.read_state()
+
+
+def test_unsupported_setting_is_skipped(mouse):
+    del mouse.transport.values[0x02, 0x30]
+    assert mouse.read_state().scroll is None
+    with pytest.raises(MouseError):
+        mouse.set_scroll(0, False, False)
+
+
+def test_stale_reply_is_not_accepted(mouse):
+    """A leftover answer about another button must not be returned."""
+    t = mouse.transport
+    t.send(build_report(0x02, 0x8C, 10, [1, 0x40, 0]))
+    stale, real = t.reply, t.receive
+    replies = iter([stale, stale])
+    t.receive = lambda: next(replies, None) or real()
+    assert mouse.button(0x41) == actions.factory(0x41)
+
+
+def test_key_table():
+    assert len(actions.KEY_USAGE) == len(actions.USAGE_NAME) == len(actions.EVDEV_NAME)
+    assert actions.KEY_USAGE["Z"] == 0x1D and actions.KEY_USAGE["F24"] == 0x73
+    assert actions.EVDEV_NAME[44] == "Z" and actions.EVDEV_NAME[194] == "F24"
+
+
+def test_backup_keeps_first_value(tmp_path):
+    path = tmp_path / "a" / "b.json"
+    first, second = actions.keyboard("A"), actions.keyboard("B")
+    backup.save_once({0x40: first}, path)
+    backup.save_once({0x40: second, 0x41: second}, path)
+    assert backup.load(path) == {0x40: first, 0x41: second}
+
+
+def test_find_nodes(tmp_path):
+    def node(n, product, iface):
+        hid = tmp_path / f"usb{n}" / "hid"
+        hid.mkdir(parents=True)
+        (hid / "uevent").write_text(f"DRIVER=x\nHID_ID=0003:00001532:{product:08X}\n")
+        (hid.parent / "bInterfaceNumber").write_text(f"{iface:02x}\n")
+        entry = tmp_path / "class" / f"hidraw{n}"
+        entry.mkdir(parents=True)
+        (entry / "device").symlink_to(hid)
+    for args in ((0, 0xE8, 0), (1, 0xE8, 3), (2, 0x00A8, 0), (3, 0xE7, 1), (4, 0xE7, 0)):
+        node(*args)
+    assert [(p.name, c) for p, c in find_nodes(tmp_path / "class")] == [
+        ("hidraw4", "Cable"), ("hidraw3", "Cable"), ("hidraw1", "Wireless"), ("hidraw0", "Wireless")]

@@ -1,0 +1,277 @@
+"""Razer Naga V3 Pro command set. See docs/PROTOCOL.md for sources."""
+import time
+from dataclasses import dataclass, field
+
+from .transport import REPORT_LEN, HidrawTransport, find_nodes
+
+BUSY, OK, TIMEOUT = 0x01, 0x02, 0x04
+LIVE, STORED = 0x00, 0x01
+
+DPI_MIN, DPI_MAX, MAX_STAGES = 100, 50000, 5
+POLL_RATES = {1000: 0x01, 500: 0x02, 125: 0x08}
+SCROLL_MODES = {"Tactile": 0, "Free spin": 1, "Precision tactile": 2}
+ZONES = {"Side buttons": 0x05, "Logo": 0x04, "Scroll wheel": 0x01}
+EFFECTS = {"Off": 0, "Static": 1, "Breathing": 2, "Color cycle": 3, "Wave": 4}
+
+PLATE_12 = {f"{i + 1}": 0x40 + i for i in range(12)}
+PLATE_6 = {f"{i + 1}": 0x50 + i for i in range(6)}
+PLATE_2 = {"Front": 0x05, "Rear": 0x04}
+TOP = {"Wheel click": 0x03, "Wheel tilt left": 0x34, "Wheel tilt right": 0x35,
+       "Behind wheel": 0x39, "Top front": 0x0B, "Top rear": 0x0C}
+ALL_BUTTONS = [*PLATE_12.values(), *PLATE_6.values(), *PLATE_2.values(), *TOP.values()]
+
+
+class MouseError(Exception):
+    """The mouse answered, but not with success."""
+
+
+class MouseAsleep(MouseError):
+    """The receiver is there but the mouse isn't answering."""
+
+
+class MouseNotFound(MouseError):
+    pass
+
+
+@dataclass
+class Light:
+    effect: int
+    color: tuple = (0, 255, 0)
+    brightness: int = 255
+
+
+@dataclass
+class Dpi:
+    stages: list          # [(x, y), ...]
+    active: int           # index into stages
+
+
+@dataclass
+class State:
+    connection: str = ""
+    firmware: str = ""
+    battery: int | None = None
+    charging: bool = False
+    # Each settings section is None when the mouse wouldn't report it.
+    dpi: Dpi | None = None
+    poll_rate: int | None = None
+    sleep_minutes: int | None = None
+    scroll: dict | None = None
+    lights: dict | None = None
+    buttons: dict = field(default_factory=dict)  # button id -> 7 action bytes
+
+
+def build_report(cls, cmd, size, args=()):
+    if len(args) > 80:
+        raise ValueError("too many arguments")
+    r = bytearray(REPORT_LEN)
+    r[1], r[5], r[6], r[7] = 0x1F, size, cls, cmd
+    r[8:8 + len(args)] = bytes(args)
+    r[88] = checksum(r)
+    return bytes(r)
+
+
+def checksum(report):
+    crc = 0
+    for b in report[2:88]:
+        crc ^= b
+    return crc
+
+
+def _u16(value):
+    return [value >> 8, value & 0xFF]
+
+
+class Mouse:
+    def __init__(self, transport, sleep=time.sleep):
+        self.transport = transport
+        self._sleep = sleep
+
+    @classmethod
+    def open(cls):
+        """Connect to the first interface that answers a harmless firmware query."""
+        nodes = find_nodes()
+        if not nodes:
+            raise MouseNotFound("No Naga V3 Pro found. Plug in its cable or receiver.")
+        failure = None
+        for path, label in nodes:
+            try:
+                mouse = cls(HidrawTransport(path, label))
+            except PermissionError:
+                failure = failure or MouseError(
+                    f"No permission to open {path}. Run install.sh, then replug the mouse.")
+                continue
+            except OSError as e:
+                failure = failure or MouseError(f"Could not open {path}: {e.strerror}")
+                continue
+            try:
+                mouse.firmware()
+                return mouse
+            except (MouseError, OSError) as e:
+                failure = failure or (e if isinstance(e, MouseError) else MouseError(str(e)))
+                mouse.close()
+        raise failure
+
+    def close(self):
+        self.transport.close()
+
+    def query(self, cls, cmd, size, args=(), echo=0):
+        """Send one command and return its 80 argument bytes.
+
+        `echo` leading arguments must come back unchanged, so that a late answer
+        to the previous command can't be mistaken for this one.
+        """
+        request = build_report(cls, cmd, size, args)
+        status = None
+        for _attempt in range(3):
+            self.transport.send(request)
+            for _poll in range(12):
+                self._sleep(0.03)
+                r = self.transport.receive()
+                if len(r) != REPORT_LEN or r[6:8] != request[6:8] or r[0] in (0, BUSY):
+                    continue
+                if r[0] != OK:
+                    status = r[0]
+                    break
+                if r[88] == checksum(r) and r[8:8 + echo] == request[8:8 + echo]:
+                    return r[8:88]
+            if status not in (None, TIMEOUT):
+                raise MouseError(f"The mouse refused command {cls:02X}/{cmd:02X} (status {status}).")
+        raise MouseAsleep("The mouse isn't answering. Move it to wake it, then refresh.")
+
+    # Device information
+    def firmware(self):
+        a = self.query(0x00, 0x81, 2)
+        return f"{a[0]}.{a[1]:02d}"
+
+    def battery(self):
+        return round(self.query(0x07, 0x80, 2)[1] * 100 / 255)
+
+    def charging(self):
+        return self.query(0x07, 0x84, 2)[1] == 1
+
+    # Pointer
+    def dpi(self):
+        a = self.query(0x04, 0x86, 0x26, [STORED], echo=1)
+        active_id, count = a[1], a[2]
+        if not 1 <= count <= MAX_STAGES:
+            raise MouseError("The mouse sent an unreadable DPI list.")
+        ids, stages = [], []
+        for i in range(count):
+            s = a[3 + i * 7:]
+            ids.append(s[0])
+            stages.append((s[1] << 8 | s[2], s[3] << 8 | s[4]))
+        return Dpi(stages, ids.index(active_id) if active_id in ids else 0)
+
+    def set_dpi(self, dpi):
+        if not 1 <= len(dpi.stages) <= MAX_STAGES or not 0 <= dpi.active < len(dpi.stages):
+            raise ValueError("invalid DPI stages")
+        args = [STORED, dpi.active + 1, len(dpi.stages)]
+        for i, (x, y) in enumerate(dpi.stages):
+            if not (DPI_MIN <= x <= DPI_MAX and DPI_MIN <= y <= DPI_MAX):
+                raise ValueError("DPI out of range")
+            args += [i + 1, *_u16(x), *_u16(y), 0, 0]
+        self.query(0x04, 0x06, 0x26, args)
+        x, y = dpi.stages[dpi.active]
+        self.query(0x04, 0x05, 7, [LIVE, *_u16(x), *_u16(y), 0, 0])
+        self._verify(self.dpi(), dpi, "DPI")
+
+    def poll_rate(self):
+        code = self.query(0x00, 0x85, 1)[0]
+        return next((hz for hz, c in POLL_RATES.items() if c == code), None)
+
+    def set_poll_rate(self, hz):
+        self.query(0x00, 0x05, 1, [POLL_RATES[hz]])
+        self._verify(self.poll_rate(), hz, "polling rate")
+
+    def sleep_minutes(self):
+        a = self.query(0x07, 0x83, 2)
+        return round((a[0] << 8 | a[1]) / 60)
+
+    def set_sleep_minutes(self, minutes):
+        if not 1 <= minutes <= 15:
+            raise ValueError("sleep timer out of range")
+        self.query(0x07, 0x03, 2, _u16(minutes * 60))
+        self._verify(self.sleep_minutes(), minutes, "sleep timer")
+
+    # Scroll wheel
+    def scroll(self):
+        return {"mode": self.query(0x02, 0xB0, 2, [STORED])[1],
+                "acceleration": self.query(0x02, 0x96, 2, [STORED])[1] == 1,
+                "smart_reel": self.query(0x02, 0x97, 2, [STORED])[1] == 1}
+
+    def set_scroll(self, mode, acceleration, smart_reel):
+        if mode not in SCROLL_MODES.values():
+            raise ValueError("invalid scroll mode")
+        self.query(0x02, 0x30, 2, [STORED, mode])
+        self.query(0x02, 0x16, 2, [STORED, int(acceleration)])
+        # This model wants the full 80-byte block for Smart Reel.
+        self.query(0x02, 0x17, 0x50, [STORED, int(smart_reel)])
+        self._verify(self.scroll(), {"mode": mode, "acceleration": bool(acceleration),
+                                     "smart_reel": bool(smart_reel)}, "scroll")
+
+    # Lighting
+    def light(self, zone):
+        e = self.query(0x0F, 0x82, 0x0C, [STORED, zone], echo=2)
+        b = self.query(0x0F, 0x84, 3, [STORED, zone], echo=2)
+        color = tuple(e[6:9]) if e[2] in (1, 2) and e[5] else (0, 255, 0)
+        return Light(e[2], color, b[2])
+
+    def set_light(self, zone, light):
+        rgb = list(light.color)
+        body = {0: [0, 0, 0, 0], 1: [1, 0, 0, 1, *rgb], 2: [2, 1, 0, 1, *rgb],
+                3: [3, 0, 0, 0], 4: [4, 1, 40, 0]}[light.effect]
+        args = [STORED, zone, *body]
+        self.query(0x0F, 0x02, len(args), args)
+        self.query(0x0F, 0x04, 3, [STORED, zone, light.brightness])
+
+    # Buttons
+    def button(self, button_id):
+        return bytes(self.query(0x02, 0x8C, 10, [STORED, button_id, 0], echo=3)[3:10])
+
+    def set_button(self, button_id, action):
+        action = bytes(action)
+        if len(action) != 7 or button_id not in ALL_BUTTONS:
+            raise ValueError("invalid button mapping")
+        self.query(0x02, 0x0C, 10, [STORED, button_id, 0, *action])
+        self._verify(self.button(button_id), action, "button")
+        try:
+            # Also update the working copy so the change applies straight away.
+            self.query(0x02, 0x0C, 10, [LIVE, button_id, 0, *action])
+        except MouseAsleep:
+            raise
+        except MouseError:
+            pass  # The verified stored copy is the one that matters.
+
+    @staticmethod
+    def _verify(actual, wanted, what):
+        if actual != wanted:
+            raise MouseError(f"The mouse didn't keep the new {what} setting.")
+
+    # Whole-device reads
+    def lights(self):
+        return {zone: self.light(zone) for zone in ZONES.values()}
+
+    def buttons(self):
+        result = {}
+        for button_id in ALL_BUTTONS:
+            action = self._optional(lambda: self.button(button_id))
+            if action is not None:
+                result[button_id] = action
+        return result
+
+    @staticmethod
+    def _optional(read):
+        """None for a setting this mouse refuses; still fail if it stops answering."""
+        try:
+            return read()
+        except MouseAsleep:
+            raise
+        except MouseError:
+            return None
+
+    def read_state(self):
+        o = self._optional
+        return State(self.transport.connection, self.firmware(), self.battery(),
+                     bool(o(self.charging)), o(self.dpi), o(self.poll_rate),
+                     o(self.sleep_minutes), o(self.scroll), o(self.lights), self.buttons())

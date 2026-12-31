@@ -1,0 +1,54 @@
+import argparse
+import sys
+
+from . import __version__, actions, backup
+from .demo import DemoTransport
+from .mouse import PLATE_2, PLATE_6, PLATE_12, TOP, Mouse, MouseError
+
+
+def print_status(open_mouse):
+    """Read-only report, useful for checking the connection and for bug reports."""
+    try:
+        s = open_mouse().read_state()
+    except (MouseError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    print(f"Naga V3 Pro via {s.connection}, firmware {s.firmware}, "
+          f"battery {s.battery}%{' charging' if s.charging else ''}")
+    for name in ("dpi", "poll_rate", "sleep_minutes", "scroll", "lights"):
+        print(f"{name}: {getattr(s, name)}")
+    for group, buttons in (("12-plate", PLATE_12), ("6-plate", PLATE_6),
+                           ("2-plate", PLATE_2), ("top", TOP)):
+        for label, bid in buttons.items():
+            action = s.buttons.get(bid)
+            raw = action.hex(" ") if action else "-"
+            print(f"{group} {label} [{bid:02x}]: {actions.describe(action)} ({raw})")
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(prog="naga-tuner", description="Settings for the Razer Naga V3 Pro")
+    p.add_argument("--demo", action="store_true", help="use a simulated mouse")
+    p.add_argument("--status", action="store_true",
+                   help="print the current settings and exit; changes nothing")
+    p.add_argument("--version", action="version", version=__version__)
+    args = p.parse_args()
+    open_mouse = (lambda: Mouse(DemoTransport())) if args.demo else Mouse.open
+    if args.status:
+        return print_status(open_mouse)
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        print("Qt for Python is missing. Install it with: sudo pacman -S pyside6", file=sys.stderr)
+        return 1
+    from .ui import MainWindow
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("Naga Tuner")
+    app.setDesktopFileName("naga-tuner")
+    window = MainWindow(open_mouse, None if args.demo else backup.default_path())
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

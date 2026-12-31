@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Naga Tuner
+Comment=Settings for the Razer Naga V3 Pro
+Exec=naga-tuner
+Icon=input-mouse
+Categories=Settings;HardwareSettings;
