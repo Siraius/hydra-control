@@ -41,10 +41,32 @@ back in.
 
 Open **Hydra Control** from your app menu, or run `~/.local/bin/hydra-control`.
 
-To update, get the new version and run `install.sh` again. To remove the app:
+To remove the app, but keep your profiles, macros and mapping backup:
 
 ```bash
 bash uninstall.sh
+```
+
+## Update
+
+```bash
+bash update.sh
+```
+
+This downloads the latest version, tests it on the simulated mouse, and installs it only if the
+tests pass. It never touches your profiles, macros or mapping backup. It may ask for your
+password the first time, to install `python-pytest`.
+
+If you changed the code yourself, test and install your version without downloading:
+
+```bash
+bash update.sh --local
+```
+
+If an update causes trouble, switch back to the version you had before:
+
+```bash
+bash update.sh --undo
 ```
 
 ## Check the connection
