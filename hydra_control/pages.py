@@ -8,9 +8,9 @@ from PySide6.QtWidgets import (
     QSlider, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import actions, theme
-from .mouse import DPI_MAX, DPI_MIN, EFFECTS, MAX_STAGES, POLL_RATES, ZONES, Dpi, Light
+from .mouse import HYPERSHIFT, DPI_MAX, DPI_MIN, EFFECTS, MAX_STAGES, POLL_RATES, ZONES, Dpi, Light
 from .stage import Stage, button_name
-from .widgets import DpiTrack, KeyCapture, Segmented, Switch, WheelFeel, button, label
+from .widgets import DpiTrack, KeyCapture, Segmented, Switch, WheelFeel, button, label, spin
 
 SHORTCUTS = {"Copy": ("C", ["Ctrl"]), "Paste": ("V", ["Ctrl"]), "Cut": ("X", ["Ctrl"]),
              "Undo": ("Z", ["Ctrl"]), "Redo": ("Z", ["Ctrl", "Shift"]), "Save": ("S", ["Ctrl"]),
@@ -18,7 +18,7 @@ SHORTCUTS = {"Copy": ("C", ["Ctrl"]), "Paste": ("V", ["Ctrl"]), "Cut": ("X", ["C
              "Switch app": ("Tab", ["Alt"])}
 
 
-def _split(left, inspector):
+def split(left, inspector):
     """A page with the mouse on the left and a fixed-width inspector on the right."""
     page = QHBoxLayout()
     page.setContentsMargins(0, 0, 0, 0)
@@ -37,11 +37,14 @@ def _split(left, inspector):
 class ButtonsPage(QWidget):
     assign = Signal(int, bytes)
     restore = Signal()
+    make_macro = Signal()
 
-    def __init__(self):
+    def __init__(self, library):
         super().__init__()
         self.setObjectName("page")
-        self.current = {}
+        self.library = library
+        self.current = {}  # mapping key -> action
+        self.layer = 0     # 0, or HYPERSHIFT to edit what buttons do while it's held
         self.stage = Stage()
         self.plate = Segmented({"12 buttons": 12, "6 buttons": 6, "2 buttons": 2})
         self.plate.set_value(12)
@@ -57,29 +60,35 @@ class ButtonsPage(QWidget):
         bar.addWidget(self.plate_note)
         bar.addWidget(self.show_attached)
         bar.addStretch()
+        self.layers = Segmented({"Standard": 0, "Hypershift": HYPERSHIFT})
+        self.layers.set_value(0)
+        self.layers.chosen.connect(self._set_layer)
+        bar.addWidget(self.layers)
+        self.hint = label("", "muted", wrap=True)
         left = QVBoxLayout()
         left.setContentsMargins(24, 20, 24, 16)
+        left.setSpacing(10)
         left.addLayout(bar)
+        left.addWidget(self.hint)
         left.addWidget(self.stage, 1)
 
         self.title = label("", "title")
         self.now = label("", "muted", wrap=True)
-        self.kind = Segmented({"Keyboard": "key", "Mouse": "mouse", "Default": "default"})
+        self.kind = Segmented({"Keys": "key", "Mouse": "mouse", "Media": "media",
+                               "Macro": "macro", "Other": "other"})
+        for b in self.kind.buttons.values():
+            b.setStyleSheet("padding: 6px 2px")
         self.kind.chosen.connect(self._set_kind)
         self.stack = QStackedWidget()
         self.stack.addWidget(self._key_panel())
         self.stack.addWidget(self._mouse_panel())
-        default = QWidget()
-        box = QVBoxLayout(default)
-        box.setContentsMargins(0, 8, 0, 0)
-        self.default_text = label("", "muted", wrap=True)
-        box.addWidget(self.default_text)
-        box.addStretch()
-        self.stack.addWidget(default)
+        self.stack.addWidget(self._media_panel())
+        self.stack.addWidget(self._macro_panel())
+        self.stack.addWidget(self._other_panel())
         self.save = button("Save to mouse", "primary", self._save)
         restore = button("Restore original mappings", "quiet", self.restore.emit)
         inspector = QVBoxLayout()
-        self.setLayout(_split(left, inspector))
+        self.setLayout(split(left, inspector))
         for w in (self.title, self.now, self.kind):
             inspector.addWidget(w)
         inspector.addWidget(self.stack, 1)
@@ -142,6 +151,116 @@ class ButtonsPage(QWidget):
         box.addStretch()
         return panel
 
+    def _media_panel(self):
+        panel = QWidget()
+        grid = QGridLayout(panel)
+        grid.setContentsMargins(0, 4, 0, 0)
+        grid.setSpacing(6)
+        self.media = {}
+        for i, name in enumerate(actions.MEDIA_KEYS):
+            b = button(name, "", lambda n=name: self._pick(self.media, n))
+            b.setCheckable(True)
+            b.setStyleSheet("padding: 7px 2px")
+            self.media[name] = b
+            grid.addWidget(b, i // 2, i % 2)
+        grid.setRowStretch(grid.rowCount(), 1)
+        return panel
+
+    def _macro_panel(self):
+        self.macro_stack = QStackedWidget()
+        none = QWidget()
+        box = QVBoxLayout(none)
+        box.setContentsMargins(0, 8, 0, 0)
+        box.setSpacing(12)
+        box.addWidget(label("There are no saved macros yet.", "muted", True))
+        box.addWidget(button("Make a macro", "", self.make_macro.emit))
+        box.addStretch()
+        panel = QWidget()
+        box = QVBoxLayout(panel)
+        box.setContentsMargins(0, 8, 0, 0)
+        box.setSpacing(8)
+        self.macro = QComboBox()
+        self.macro.setAccessibleName("Macro")
+        self.macro.activated.connect(self._changed)
+        box.addWidget(self.macro)
+        box.addSpacing(8)
+        box.addWidget(label("How it plays", "heading"))
+        self.modes = {}
+        for mode, name in ((actions.MACRO_TIMES, "Play when pressed"),
+                           (actions.MACRO_HELD, "Repeat while held"),
+                           (actions.MACRO_TOGGLE, "Press to start, press to stop")):
+            b = button(name, "", lambda m=mode: self._pick(self.modes, m))
+            b.setCheckable(True)
+            self.modes[mode] = b
+            box.addWidget(b)
+        self.times = spin(1, 255, 1)
+        self.times.setAccessibleName("Times to play")
+        self.times.valueChanged.connect(self._changed)
+        row = QHBoxLayout()
+        self.times_label = label("Times to play", "muted")
+        row.addWidget(self.times_label, 1)
+        row.addWidget(self.times)
+        box.addLayout(row)
+        box.addStretch()
+        self.macro_stack.addWidget(none)
+        self.macro_stack.addWidget(panel)
+        return self.macro_stack
+
+    def _other_panel(self):
+        panel = QWidget()
+        box = QVBoxLayout(panel)
+        box.setContentsMargins(0, 8, 0, 0)
+        box.setSpacing(6)
+        self.others = {}
+        for value, name in (("default", ""), ("standard", "Same as Standard"),
+                            ("off", "Turn this button off"),
+                            ("hypershift", "Use as the Hypershift key")):
+            b = button(name, "", lambda v=value: self._pick(self.others, v))
+            b.setCheckable(True)
+            self.others[value] = b
+            box.addWidget(b)
+        box.addSpacing(6)
+        box.addWidget(label("While you hold the Hypershift key, every button does its "
+                            "second job from the Hypershift view.", "muted", True))
+        box.addStretch()
+        return panel
+
+    @property
+    def key_id(self):
+        return self.stage.current | self.layer
+
+    def _set_layer(self, layer):
+        self.layers.set_value(layer)
+        self.layer = layer
+        self._show_layer()
+        self._load(self.stage.current)
+
+    def _show_layer(self):
+        self.stage.buttons = {k & 0xFF: a for k, a in self.current.items()
+                              if k & HYPERSHIFT == self.layer}
+        self.stage.update()
+        holders = [button_name(k).replace("Side", "side") for k, a in self.current.items()
+                   if k < HYPERSHIFT and actions.is_hypershift(a)]
+        self.hint.setText(  # empty, not hidden, so the picture doesn't move
+            "" if not self.layer else
+            f"These work while you hold the {' or '.join(holders)}." if holders else
+            "No button is the Hypershift key yet. Choose one in the Standard view, under Other.")
+
+    def show_library(self):
+        """The macros or their names changed."""
+        chosen = self.macro.currentData()
+        self.macro.clear()
+        for m in self.library.macros.values():
+            if m.steps:
+                self.macro.addItem(m.name, m.id)
+        self.macro.setCurrentIndex(self.macro.findData(chosen))
+        self.macro_stack.setCurrentIndex(1 if self.macro.count() else 0)
+        self.stage.update()
+        if self.save.isEnabled():
+            self._changed()
+        else:
+            self._load(self.stage.current)
+
     def _view(self, plate):
         self.plate.set_value(plate)
         self.stage.set_plate(plate)
@@ -150,7 +269,7 @@ class ButtonsPage(QWidget):
     def _note_plate(self):
         elsewhere = bool(self.attached) and self.attached != self.stage.plate
         self.show_attached.setVisible(elsewhere)
-        self.show_attached.setText(f"Show attached plate ({self.attached} buttons)")
+        self.show_attached.setText(f"Show attached ({self.attached})")
         self.plate_note.setVisible(self.attached is not None and not elsewhere)
         self.plate_note.setText("Attached now" if self.attached else "No plate attached")
         self.plate_note.setStyleSheet(f"color: {theme.GOOD}" if self.attached else "")
@@ -171,42 +290,78 @@ class ButtonsPage(QWidget):
         self._changed()
 
     def _set_mouse(self, name):
-        for n, b in self.mouse_buttons.items():
-            b.setChecked(n == name)
+        self._pick(self.mouse_buttons, name)
+
+    def _pick(self, choices, value):
+        self._check(choices, value)
         self._changed()
+
+    @staticmethod
+    def _check(choices, value):
+        for v, b in choices.items():
+            b.setChecked(v == value)
+
+    @staticmethod
+    def _checked(choices):
+        return next((v for v, b in choices.items() if b.isChecked()), None)
 
     def _set_kind(self, kind):
         self.kind.set_value(kind)
         if kind is not None:
-            self.stack.setCurrentIndex(("key", "mouse", "default").index(kind))
+            self.stack.setCurrentIndex(list(self.kind.buttons).index(kind))
         self._changed()
 
     def _load(self, bid):
         """Show a button's saved action in the inspector."""
-        action = self.current.get(bid)
+        action = self.current.get(self.key_id)
         factory = actions.factory(bid)
+        # Holding this button is what shows the layer, so it can't do anything else there.
+        fixed = bool(self.layer) and actions.is_hypershift(self.current.get(bid))
         self.title.setText(button_name(bid))
-        self.now.setText(f"Now: {actions.describe(action)}" if action
+        self.now.setText("This is the Hypershift key itself." if fixed else
+                         f"Now: {actions.describe(action)}" if action
                          else "The mouse doesn't report this button.")
-        self.kind.buttons["default"].setEnabled(factory is not None)
-        self.default_text.setText(f"Goes back to {actions.describe(factory)}, the way the "
-                                  "mouse shipped." if factory else "")
+        self.kind.setEnabled(not fixed)
+        self.stack.setEnabled(not fixed)
+        self.others["default"].setVisible(factory is not None)
+        self.others["default"].setText(f"Factory default: {actions.describe(factory)}")
+        self.others["standard"].setVisible(bool(self.layer))
+        self.others["hypershift"].setVisible(not self.layer)
+        self._check(self.others, {"Off": "off", "Hypershift": "hypershift"}.get(
+            actions.describe(action)))
         parsed = action and actions.parse_keyboard(action)
         mouse = action and actions.describe(action) in actions.MOUSE_BUTTONS
         for m, b in self.mods.items():
             b.setChecked(bool(parsed) and m in parsed[0])
         self.key.setCurrentIndex(self.key.findText(parsed[1]) if parsed else -1)
-        for n, b in self.mouse_buttons.items():
-            b.setChecked(bool(mouse) and n == actions.describe(action))
-        self._set_kind("mouse" if mouse else "key")
+        self._check(self.mouse_buttons, mouse and actions.describe(action))
+        media = action and action[0] == actions.MEDIA
+        self._check(self.media, media and actions.describe(action))
+        mid = actions.macro_id(action)
+        self.macro.setCurrentIndex(self.macro.findData(mid))
+        self._check(self.modes, action[0] if mid is not None else actions.MACRO_TIMES)
+        self.times.setValue(max(1, action[4]) if mid is not None
+                            and action[0] == actions.MACRO_TIMES else 1)
+        self._set_kind("mouse" if mouse else "media" if media else "macro" if mid is not None
+                       else "other" if self._checked(self.others) else "key")
 
     def draft(self):
         kind = self.kind.value()
-        if kind == "default":
-            return actions.factory(self.stage.current)
+        if kind == "other":
+            return {"default": actions.factory(self.stage.current), "off": actions.OFF,
+                    "standard": self.current.get(self.stage.current),
+                    "hypershift": actions.HYPERSHIFT_KEY}.get(self._checked(self.others))
         if kind == "mouse":
-            name = next((n for n, b in self.mouse_buttons.items() if b.isChecked()), None)
+            name = self._checked(self.mouse_buttons)
             return actions.mouse_button(name) if name else None
+        if kind == "media":
+            name = self._checked(self.media)
+            return actions.media(name) if name else None
+        if kind == "macro":
+            if self.macro.currentIndex() < 0:
+                return None
+            return actions.macro(self.macro.currentData(), self._checked(self.modes),
+                                 self.times.value())
         if self.key.currentIndex() < 0:
             return None
         return actions.keyboard(self.key.currentText(),
@@ -216,17 +371,18 @@ class ButtonsPage(QWidget):
         draft = self.draft()
         self.capture.show_keys(actions.describe(draft) if draft and self.kind.value() == "key"
                                else "Click to record keys")
-        saved = self.current.get(self.stage.current)
+        for w in (self.times, self.times_label):
+            w.setEnabled(self._checked(self.modes) == actions.MACRO_TIMES)
+        saved = self.current.get(self.key_id)
         self.save.setEnabled(bool(draft and saved) and not actions.same(draft, saved))
 
     def _save(self):
-        self.assign.emit(self.stage.current, self.draft())
+        self.assign.emit(self.key_id, self.draft())
 
     def show_state(self, buttons):
         self.current.update(buttons)
-        self.stage.buttons = self.current
-        self.stage.update()
-        if self.stage.current in buttons:
+        self._show_layer()
+        if self.key_id in buttons:
             self._load(self.stage.current)
 
 
@@ -517,7 +673,7 @@ class LightingPage(QWidget):
         self.save = button("Save lighting", "primary", self._save)
         self.discard = button("Discard changes", "quiet", self._discard)
         inspector = QVBoxLayout()
-        self.setLayout(_split(left, inspector))
+        self.setLayout(split(left, inspector))
         inspector.addWidget(self.title)
         inspector.addWidget(self.link)
         inspector.addSpacing(6)

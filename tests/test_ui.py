@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from hydra_control import actions, backup, theme
 from hydra_control.demo import DemoTransport
-from hydra_control.mouse import Mouse, MouseNotFound
+from hydra_control.mouse import HYPERSHIFT, Mouse, MouseNotFound
 from hydra_control.window import MainWindow
 
 
@@ -67,7 +67,7 @@ def test_every_button_can_be_clicked(window):
             click(page.stage, bid)
             assert page.stage.current == bid
             seen.add(bid)
-    assert seen == set(page.current)
+    assert seen | {b | HYPERSHIFT for b in seen} == set(page.current)
 
 
 def test_assign_and_restore(window, monkeypatch):
@@ -96,7 +96,8 @@ def test_mouse_and_default_actions(window):
     page.save.click()
     settle(w)
     assert actions.describe(t.buttons[1, 0x40]) == "Back"
-    page.kind.buttons["default"].click()
+    page.kind.buttons["other"].click()
+    page.others["default"].click()
     page.save.click()
     settle(w)
     assert t.buttons[1, 0x40] == actions.factory(0x40)

@@ -66,7 +66,7 @@ _TOP = {
     0x35: (_rounded(TX + 120, TY + 62, 9, 44, 4), "Wheel tilt right", 152),
     0x0B: (_rounded(TX + 97, TY + 142, 22, 26, 6), "Top front", 208),
     0x0C: (_rounded(TX + 97, TY + 174, 22, 26, 6), "Top rear", 264),
-    0x39: (None, "Wheel mode", 320),
+    0x39: (None, "Hypershift button", 320),  # sources disagree on where it is
 }
 _LABEL_X, _LABEL_W, _LABEL_H = 752, 146, 48
 
@@ -377,9 +377,15 @@ class Stage(QWidget):
             if p.fontMetrics().horizontalAdvance(text) <= rect.width():
                 break
             size -= 1
-        else:  # too long for one line: put the last key on its own line
+        else:  # too long for one line: break before the last key, or between words
             mods, plus, key = text.rpartition("+")
-            lines = f"{mods}\n+ {key}" if plus and mods else text
+            words = text.split()
+            if plus and mods:
+                lines = f"{mods}\n+ {key}"
+            elif len(words) > 1:
+                cut = min(range(1, len(words)), key=lambda i: abs(
+                    len(" ".join(words[:i])) - len(" ".join(words[i:]))))
+                lines = " ".join(words[:cut]) + "\n" + " ".join(words[cut:])
             p.setFont(theme.font(10, weight))
             lines = "\n".join(p.fontMetrics().elidedText(part, Qt.ElideRight, int(rect.width()))
                               for part in lines.split("\n"))

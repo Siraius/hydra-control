@@ -3,7 +3,7 @@ import sys
 
 from . import __version__, actions, backup
 from .demo import DemoTransport
-from .mouse import PLATE_2, PLATE_6, PLATE_12, TOP, Mouse, MouseError
+from .mouse import HYPERSHIFT, PLATE_2, PLATE_6, PLATE_12, TOP, Mouse, MouseError
 
 
 def print_status(open_mouse):
@@ -17,14 +17,19 @@ def print_status(open_mouse):
           f"battery {s.battery}%{' charging' if s.charging else ''}")
     plates = {None: "not reported", 0: "none attached"}
     print(f"side plate: {plates.get(s.plate, f'{s.plate} buttons')}")
+    if s.macro_memory:
+        print("macro memory: {} of {} bytes free".format(*s.macro_memory))
+    else:
+        print("macro memory: not reported")
     for name in ("dpi", "poll_rate", "sleep_minutes", "scroll", "lights"):
         print(f"{name}: {getattr(s, name)}")
     for group, buttons in (("12-plate", PLATE_12), ("6-plate", PLATE_6),
                            ("2-plate", PLATE_2), ("top", TOP)):
         for label, bid in buttons.items():
-            action = s.buttons.get(bid)
-            raw = action.hex(" ") if action else "-"
-            print(f"{group} {label} [{bid:02x}]: {actions.describe(action)} ({raw})")
+            for key, layer in ((bid, ""), (bid | HYPERSHIFT, " + Hypershift")):
+                action = s.buttons.get(key)
+                raw = action.hex(" ") if action else "-"
+                print(f"{group} {label}{layer} [{bid:02x}]: {actions.describe(action)} ({raw})")
     return 0
 
 
@@ -44,12 +49,14 @@ def main():
         print("Qt for Python is missing. Install it with: sudo pacman -S pyside6", file=sys.stderr)
         return 1
     from . import theme
+    from .library import Library
     from .window import MainWindow
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Hydra Control")
     app.setDesktopFileName("hydra-control")
     theme.apply(app)
-    window = MainWindow(open_mouse, None if args.demo else backup.default_path())
+    path = None if args.demo else backup.default_path()
+    window = MainWindow(open_mouse, path, Library(path and path.with_name("library.json")))
     window.show()
     return app.exec()
 

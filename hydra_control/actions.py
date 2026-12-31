@@ -1,5 +1,13 @@
 """Translate button actions between mouse bytes, Linux key codes and text."""
-KEYBOARD, MOUSE = 0x02, 0x01
+KEYBOARD, MOUSE, MEDIA = 0x02, 0x01, 0x0A
+OFF = bytes(7)
+HYPERSHIFT_KEY = bytes([0x0C, 1, 1, 0, 0, 0, 0])
+MACRO_TIMES, MACRO_HELD, MACRO_TOGGLE = 0x03, 0x04, 0x05
+MEDIA_KEYS = {"Play / pause": 0xCD, "Stop": 0xB7, "Previous track": 0xB6, "Next track": 0xB5,
+              "Volume down": 0xEA, "Volume up": 0xE9, "Mute": 0xE2, "Calculator": 0x192,
+              "Brightness down": 0x70, "Brightness up": 0x6F, "Browser back": 0x224,
+              "Browser forward": 0x225, "Browser home": 0x223, "Browser refresh": 0x227}
+macro_names = {}  # macro id -> name, kept current by the library
 MODIFIERS = {"Ctrl": 0x01, "Shift": 0x02, "Alt": 0x04, "Super": 0x08}
 MOUSE_BUTTONS = {"Left click": 1, "Right click": 2, "Middle click": 3, "Back": 4,
                  "Forward": 5, "Scroll up": 9, "Scroll down": 10}
@@ -44,6 +52,26 @@ def mouse_button(name):
     return bytes([MOUSE, 1, MOUSE_BUTTONS[name], 0, 0, 0, 0])
 
 
+def media(name):
+    usage = MEDIA_KEYS[name]
+    return bytes([MEDIA, 2, usage >> 8, usage & 255, 0, 0, 0])
+
+
+def macro(macro_id, mode=MACRO_TIMES, times=1):
+    data = [macro_id >> 8, macro_id & 255] + ([times] if mode == MACRO_TIMES else [])
+    return bytes([mode, len(data), *data]).ljust(7, b"\0")
+
+
+def macro_id(action):
+    if action and action[0] in (MACRO_TIMES, MACRO_HELD, MACRO_TOGGLE):
+        return action[2] << 8 | action[3]
+    return None
+
+
+def is_hypershift(action):
+    return bool(action) and action[0] == 0x0C
+
+
 def factory(button_id):
     """The action the mouse shipped with, where it's known."""
     if 0x40 <= button_id <= 0x4B:
@@ -56,7 +84,7 @@ def factory(button_id):
             0x05: bytes([MOUSE, 1, 5, 0, 0, 0, 0]),
             0x34: bytes([0x0E, 1, 0x68, 0, 0x14, 0, 0]),
             0x35: bytes([0x0E, 1, 0x69, 0, 0x14, 0, 0]),
-            0x39: bytes([0x0C, 1, 1, 0, 0, 0, 0])}.get(button_id)
+            0x39: HYPERSHIFT_KEY}.get(button_id)
 
 
 def parse_keyboard(action):
@@ -67,10 +95,10 @@ def parse_keyboard(action):
 
 
 def same(a, b):
-    """Equal in effect; the mouse stores plain keys with either of two length bytes."""
+    """Equal in effect; factory entries can carry a different length byte."""
     if a is None or b is None:
         return a is b
-    return a == b or (a[0] == b[0] == KEYBOARD and a[2:4] == b[2:4])
+    return a[0] == b[0] and a[2:] == b[2:]
 
 
 def describe(action):
@@ -82,6 +110,16 @@ def describe(action):
         for name, value in MOUSE_BUTTONS.items():
             if value == action[2]:
                 return name
+    if action[0] == 0:
+        return "Off"
+    if is_hypershift(action):
+        return "Hypershift"
+    if action[0] == MEDIA:
+        for name, value in MEDIA_KEYS.items():
+            if value == action[2] << 8 | action[3]:
+                return name
+    if (mid := macro_id(action)) is not None:
+        return macro_names.get(mid, "Other macro")
     if action[0] == 0x0E and action[2] in (0x68, 0x69):
         return "Scroll left" if action[2] == 0x68 else "Scroll right"
     return "Built-in function"

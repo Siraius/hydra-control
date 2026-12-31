@@ -2,7 +2,7 @@ import pytest
 
 from hydra_control import actions, backup
 from hydra_control.demo import DemoTransport
-from hydra_control.mouse import (ALL_BUTTONS, Dpi, Light, Mouse, MouseAsleep, MouseError,
+from hydra_control.mouse import (ALL_KEYS, Dpi, Light, Mouse, MouseAsleep, MouseError,
                               build_report, checksum)
 from hydra_control.mouse import parse_plate_event
 from hydra_control.transport import _ioc, find_event_node, find_nodes
@@ -28,7 +28,7 @@ def test_state(mouse):
     s = mouse.read_state()
     assert (s.firmware, s.battery, s.poll_rate, s.sleep_minutes) == ("1.01", 78, 1000, 5)
     assert s.dpi == Dpi([(d, d) for d in (400, 800, 1600, 3200, 6400)], 2)
-    assert set(s.buttons) == set(ALL_BUTTONS)
+    assert set(s.buttons) == set(ALL_KEYS)
 
 
 def test_writes_round_trip(mouse):

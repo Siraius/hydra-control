@@ -5,12 +5,14 @@ import queue
 from PySide6.QtCore import QObject, QSocketNotifier, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSizePolicy,
-    QStackedWidget, QVBoxLayout, QWidget)
+    QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
+    QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import backup, theme
-from .mouse import MouseError, parse_plate_event
+from . import actions, backup, library, macros, theme
+from .macro_page import MacroPage
+from .mouse import HYPERSHIFT, MouseError, parse_plate_event
 from .pages import ButtonsPage, LightingPage, PointerPage, ScrollPage
+from .stage import button_name
 from .transport import find_event_node
 from .widgets import Battery, button, label
 
@@ -99,8 +101,10 @@ class PlateWatcher(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, open_mouse, backup_path=None):
+    def __init__(self, open_mouse, backup_path=None, saved=None):
         super().__init__()
+        self.library = saved or library.Library()
+        self.state = None
         self.backup_path = backup_path  # None (demo mode) keeps no backup file
         self.connected = False
         self.busy = False
@@ -109,7 +113,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1100, 700)
         self.resize(1240, 780)
 
-        self.buttons = ButtonsPage()
+        self.buttons = ButtonsPage(self.library)
+        self.macros = MacroPage(self.library)
         self.pointer = PointerPage()
         self.scroll = ScrollPage()
         self.lighting = LightingPage()
@@ -132,20 +137,24 @@ class MainWindow(QMainWindow):
 
         self.buttons.assign.connect(self._assign)
         self.buttons.restore.connect(self._restore)
+        self.buttons.make_macro.connect(self._make_macro)
+        self.macros.save.connect(self._save_macro)
+        self.macros.delete.connect(self._delete_macro)
+        self.buttons.show_library()
         self.pointer.apply_dpi.connect(lambda v: self._write(
-            lambda m: (m.set_dpi(v), m.dpi())[1], self.pointer.show_dpi, "DPI saved"))
+            lambda m: (m.set_dpi(v), m.dpi())[1], self.pointer.show_dpi, "DPI saved", "dpi"))
         self.pointer.apply_poll.connect(lambda v: self._write(
             lambda m: (m.set_poll_rate(v), m.poll_rate())[1], self.pointer.show_poll,
-            "Polling rate saved"))
+            "Polling rate saved", "poll_rate"))
         self.pointer.apply_sleep.connect(lambda v: self._write(
             lambda m: (m.set_sleep_minutes(v), m.sleep_minutes())[1], self.pointer.show_sleep,
-            "Sleep timer saved"))
+            "Sleep timer saved", "sleep_minutes"))
         self.scroll.apply.connect(lambda *v: self._write(
             lambda m: (m.set_scroll(*v), m.scroll())[1], self.scroll.show_state,
-            "Scroll settings saved"))
+            "Scroll settings saved", "scroll"))
         self.lighting.apply.connect(lambda v: self._write(
             lambda m: ([m.set_light(z, l) for z, l in v.items()], m.lights())[1],
-            self.lighting.show_state, "Lighting saved"))
+            self.lighting.show_state, "Lighting saved", "lights"))
 
         self.plate_events = 0
         self.watcher = PlateWatcher(self)
@@ -160,6 +169,8 @@ class MainWindow(QMainWindow):
         self.timer.start()
         self.ticks = 0
         self.refresh()
+        if self.library.problem:
+            self._notify(self.library.problem, error=True)
 
     # Layout
     def _top_bar(self):
@@ -174,13 +185,14 @@ class MainWindow(QMainWindow):
         row.addWidget(mark)
         row.addSpacing(10)
         row.addWidget(label("Hydra Control", "brand"))
-        row.addSpacing(36)
+        row.addSpacing(22)
         self.nav = QWidget()
         nav = QHBoxLayout(self.nav)
         nav.setContentsMargins(0, 0, 0, 0)
         nav.setSpacing(0)
         group = QButtonGroup(self)
-        for i, (name, page) in enumerate((("Buttons", self.buttons), ("Pointer", self.pointer),
+        for i, (name, page) in enumerate((("Buttons", self.buttons), ("Macros", self.macros),
+                                          ("Pointer", self.pointer),
                                           ("Scroll wheel", self.scroll),
                                           ("Lighting", self.lighting))):
             self.pages.addWidget(page)
@@ -192,14 +204,20 @@ class MainWindow(QMainWindow):
             nav.addWidget(b)
         row.addWidget(self.nav)
         row.addStretch()
+        self.profile = QPushButton()
+        self.profile.setObjectName("profile")
+        self.profile.setMenu(QMenu(self.profile))
+        self.profile.menu().aboutToShow.connect(self._fill_profile_menu)
         self.info = label("", "muted")
         self.battery_icon = Battery()
         self.battery = label()
         self.refresh_button = button("Refresh", "quiet", self.refresh)
         self.refresh_button.setToolTip("Read the settings from the mouse again. "
                                        "Unsaved changes are dropped.")
+        row.addWidget(self.profile)
+        row.addSpacing(16)
         row.addWidget(self.info)
-        row.addSpacing(18)
+        row.addSpacing(12)
         row.addWidget(self.battery_icon)
         row.addSpacing(6)
         row.addWidget(self.battery)
@@ -229,7 +247,7 @@ class MainWindow(QMainWindow):
         self.connected = on
         self.body.setCurrentIndex(1 if on else 0)
         self.nav.setVisible(on)
-        for w in (self.info, self.battery, self.battery_icon, self.refresh_button):
+        for w in (self.profile, self.info, self.battery, self.battery_icon, self.refresh_button):
             w.setVisible(on)
 
     def _notify(self, text, error=False):
@@ -317,8 +335,9 @@ class MainWindow(QMainWindow):
         self.battery.setText(f"{percent}%" + (" charging" if charging else ""))
 
     def _show(self, s):
-        self.info.setText(f"Naga V3 Pro · {s.connection}")
-        self.info.setToolTip(f"Firmware {s.firmware}")
+        self.state = s
+        self.info.setText(s.connection)
+        self.info.setToolTip(f"Naga V3 Pro, firmware {s.firmware}")
         self._show_battery(s.battery, s.charging)
         self.buttons.show_state(s.buttons)
         self._follow_plate(s.plate)
@@ -329,6 +348,8 @@ class MainWindow(QMainWindow):
         self.pointer.show_sleep(s.sleep_minutes)
         self.scroll.show_state(s.scroll)
         self.lighting.show_state(s.lights)
+        self.macros.show_memory(s.macro_memory)
+        self._show_profile()
         self._remember()
         self._set_connected(True)
 
@@ -352,27 +373,205 @@ class MainWindow(QMainWindow):
             for restore in self._restore_shown:
                 restore()
 
-    def _write(self, job, show, message):
+    def _write(self, job, show, message, field=None):
         def finished(result):
             show(result)
+            if field:
+                setattr(self.state, field, result)
+            self._show_profile()
             self._remember()
             self._notify(message)
         self._submit(job, finished)
 
-    def _write_buttons(self, changes, message):
+    def _write_buttons(self, changes, message, macro=None):
+        """Change mappings, first storing the macro they play, if any."""
         path = self.backup_path
         known = dict(self.buttons.current)
 
         def job(m):
             if path:
                 backup.save_once(known, path)
-            for bid, action in changes.items():
-                m.set_button(bid, action)
-            return {bid: m.button(bid) for bid in changes}
-        self._write(job, self.buttons.show_state, message)
+            wanted = changes
+            if macro:
+                self._store_macro(m, macro)
+                wanted = {k: a[:2] + macro.id.to_bytes(2, "big") + a[4:]
+                          for k, a in changes.items()}
+            for key, action in wanted.items():
+                m.set_button(key, action)
+            return {key: m.button(key) for key in wanted}, m.optional(m.macro_memory)
 
-    def _assign(self, bid, action):
-        self._write_buttons({bid: action}, "Button saved to the mouse")
+        def show(result):
+            self.state.buttons.update(result[0])
+            self.buttons.show_state(result[0])
+            self.macros.show_memory(result[1])
+        self._write(job, show, message)
+
+    def _assign(self, key, action):
+        changes = {key: action}
+        if key < HYPERSHIFT:
+            # The Hypershift key must stay one while it's held, and stop being one in both layers.
+            above = self.buttons.current.get(key | HYPERSHIFT)
+            if above and actions.is_hypershift(action) != actions.is_hypershift(above):
+                changes[key | HYPERSHIFT] = action
+        self._write_buttons(changes, "Button saved to the mouse",
+                            self.library.macros.get(actions.macro_id(action)))
+
+    # Macros
+    def _save_library(self):
+        try:
+            self.library.save()
+        except OSError as e:
+            self._notify(f"Could not save on this computer: {e.strerror or e}", error=True)
+            return False
+        return True
+
+    def _store_macro(self, mouse, macro):
+        """Runs on the mouse thread; noted at once, even if a later step fails."""
+        library.store_macro(mouse, macro)
+        self.worker.done.emit(self._macros_written, None)
+
+    def _macros_written(self, _=None):
+        try:
+            self.library.written()
+        except OSError as e:
+            self._notify(f"Could not save on this computer: {e.strerror or e}", error=True)
+        self.buttons.show_library()
+        self.macros.show_library()
+
+    def _make_macro(self):
+        self.nav.findChildren(QPushButton)[1].click()
+        self.macros.new()
+
+    def _save_macro(self, macro, name, steps):
+        macro.name, macro.steps = name, steps
+        data = macros.encode(steps)
+        upload = macro.stored is not None and macro.stored != data.hex()
+        if upload:
+            macro.stored = ""  # until the mouse confirms the new version
+        saved = self._save_library()
+        self.buttons.show_library()
+        self.macros.show_library()
+        if not saved:
+            return
+        if not upload:
+            self._notify("Macro saved")
+            return
+
+        self._write(lambda m: (self._store_macro(m, macro), m.optional(m.macro_memory))[1],
+                    self.macros.show_memory, "Macro updated on the mouse")
+
+    def _delete_macro(self, macro):
+        users = self.library.macro_users(macro.id, self.state.buttons, button_name)
+        if users:
+            QMessageBox.information(self, "Macro in use",
+                                    f"{macro.name} is used by:\n\n" + "\n".join(users[:8]) +
+                                    "\n\nChange those first, then delete it.")
+            return
+        if macro.steps and QMessageBox.question(
+                self, "Delete macro", f"Delete {macro.name}?") != QMessageBox.Yes:
+            return
+
+        def finished(_=None):
+            self.library.macros.pop(macro.id, None)
+            self._save_library()
+            self.buttons.show_library()
+            self.macros.show_library()
+        if macro.stored is None:
+            finished()
+            return
+        macro_id = macro.id
+        self._write(lambda m: m.macro_length(macro_id) and m.delete_macro(macro_id),
+                    finished, "Macro deleted")
+
+    # Profiles
+    def _show_profile(self):
+        name = self.library.active
+        text = "Profiles"
+        if name:
+            text = name if len(name) <= 16 else name[:15] + "…"
+            if not library.matches(self.library.profiles[name], self.state):
+                text += " *"
+        self.profile.setText(text)
+        self.profile.setToolTip(f"{name}: the mouse has changes not saved in this profile"
+                                if text.endswith(" *") else name or "Save your settings as a profile")
+
+    def _fill_profile_menu(self):
+        menu, lib = self.profile.menu(), self.library
+        menu.clear()
+        for name in lib.profiles:
+            a = menu.addAction(name.replace("&", "&&"), lambda n=name: self._use_profile(n))
+            a.setCheckable(True)
+            a.setChecked(name == lib.active)
+        if lib.profiles:
+            menu.addSeparator()
+        if lib.active:
+            shown = lib.active.replace("&", "&&")
+            a = menu.addAction(f"Save changes to {shown}", lambda: self._store_profile(lib.active))
+            a.setEnabled(not library.matches(lib.profiles[lib.active], self.state))
+        menu.addAction("Save as new profile…", self._new_profile)
+        if lib.active:
+            menu.addAction(f"Rename {shown}…", self._rename_profile)
+            menu.addAction(f"Delete {shown}…", self._delete_profile)
+
+    def _ask_name(self, title, text=""):
+        name, ok = QInputDialog.getText(self, title, "Profile name:", text=text)
+        name = name.strip()[:40]
+        if not ok or not name or name == text:
+            return None
+        if name in self.library.profiles:
+            self._notify(f"There is already a profile called {name}", error=True)
+            return None
+        return name
+
+    def _store_profile(self, name):
+        self.library.profiles[name] = library.snapshot(self.state)
+        self.library.active = name
+        if self._save_library():
+            self._notify(f"Profile {name} saved")
+        self._show_profile()
+
+    def _new_profile(self):
+        if name := self._ask_name("New profile"):
+            self._store_profile(name)
+
+    def _rename_profile(self):
+        lib = self.library
+        if name := self._ask_name("Rename profile", lib.active):
+            lib.profiles = {name if n == lib.active else n: p for n, p in lib.profiles.items()}
+            lib.active = name
+            self._save_library()
+            self._show_profile()
+
+    def _delete_profile(self):
+        name = self.library.active
+        if QMessageBox.question(self, "Delete profile", f"Delete {name}? The settings on your "
+                                "mouse stay as they are.") == QMessageBox.Yes:
+            del self.library.profiles[name]
+            self.library.active = None
+            self._save_library()
+            self._show_profile()
+
+    def _use_profile(self, name):
+        profile, path = self.library.profiles[name], self.backup_path
+        needed = [m for i in library.profile_macros(profile)
+                  if (m := self.library.macros.get(i)) and m.steps]
+
+        def job(m):
+            state = m.read_state()
+            if path:
+                backup.save_once(state.buttons, path)
+            for macro in needed:
+                self._store_macro(m, macro)
+            library.apply_profile(m, profile, state)
+
+        def finished(_):
+            self.library.active = name
+            self._save_library()
+            self._notify(f"Switched to {name}")
+        self._notify(f"Switching to {name}…")
+        self._submit(job, finished)
+        # Read everything back, so the app shows the truth even if a step failed.
+        self._submit(lambda m: m.read_state(), self._show)
 
     def _restore(self):
         try:

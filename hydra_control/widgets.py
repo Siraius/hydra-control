@@ -1,12 +1,13 @@
 """Small reusable controls."""
 import math
+import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QPushButton, QWidget)
+    QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSpinBox, QWidget)
 
-from . import actions, theme
+from . import actions, macros, theme
 from .mouse import DPI_MAX, DPI_MIN
 
 
@@ -23,6 +24,15 @@ def button(text, name="", on_click=None):
     w.setCursor(Qt.PointingHandCursor)
     if on_click:
         w.clicked.connect(lambda _checked=False: on_click())
+    return w
+
+
+def spin(low, high, value, suffix=""):
+    w = QSpinBox()
+    w.setRange(low, high)
+    w.setValue(value)
+    w.setSuffix(suffix)
+    w.setButtonSymbols(QSpinBox.NoButtons)
     return w
 
 
@@ -107,6 +117,7 @@ class Battery(QWidget):
 
 class KeyCapture(QPushButton):
     captured = Signal(list, str)
+    active_text = "Press the keys now…"
 
     def __init__(self):
         super().__init__()
@@ -121,7 +132,7 @@ class KeyCapture(QPushButton):
             self.setText(text)
 
     def _toggled(self, on):
-        self.setText("Press the keys now…" if on else self.idle_text)
+        self.setText(self.active_text if on else self.idle_text)
         self.grabKeyboard() if on else self.releaseKeyboard()
 
     def event(self, e):
@@ -153,6 +164,43 @@ class KeyCapture(QPushButton):
     def hideEvent(self, e):
         self.setChecked(False)
         super().hideEvent(e)
+
+
+class Recorder(KeyCapture):
+    """Reports every key press and release, with the waits between them."""
+    step = Signal(tuple)
+    active_text = "Recording… click to stop"
+
+    def __init__(self):
+        super().__init__()
+        self.timing = False
+        self._held, self._last = [], None
+        self.show_keys("Click to record keys")
+
+    def _toggled(self, on):
+        super()._toggled(on)
+        if not on:
+            for usage in reversed(self._held):
+                self.step.emit(("key", usage, False))
+        self._held, self._last = [], None
+
+    def _key(self, e, pressed):
+        usage = macros.usage_for_evdev(e.nativeScanCode() - 8)
+        if usage is None or e.isAutoRepeat() or (usage in self._held) == pressed:
+            return
+        now = time.monotonic()
+        if self._last is not None:
+            gap = round((now - self._last) * 1000) if self.timing else macros.TAP_WAIT
+            self.step.emit(("wait", min(macros.MAX_WAIT, max(1, gap))))
+        self._last = now
+        self._held.append(usage) if pressed else self._held.remove(usage)
+        self.step.emit(("key", usage, pressed))
+
+    def keyPressEvent(self, e):
+        self._key(e, True) if self.isChecked() else super().keyPressEvent(e)
+
+    def keyReleaseEvent(self, e):
+        self._key(e, False) if self.isChecked() else super().keyReleaseEvent(e)
 
 
 class DpiTrack(QWidget):

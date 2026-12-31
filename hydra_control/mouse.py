@@ -19,8 +19,12 @@ PLATE_12 = {f"Button {i + 1}": 0x40 + i for i in range(12)}
 PLATE_6 = {f"Button {i + 1}": 0x50 + i for i in range(6)}
 PLATE_2 = {"Front": 0x05, "Rear": 0x04}
 TOP = {"Wheel click": 0x03, "Wheel tilt left": 0x34, "Wheel tilt right": 0x35,
-       "Top front": 0x0B, "Top rear": 0x0C, "Wheel mode": 0x39}
+       "Top front": 0x0B, "Top rear": 0x0C, "Hypershift button": 0x39}
 ALL_BUTTONS = [*PLATE_12.values(), *PLATE_6.values(), *PLATE_2.values(), *TOP.values()]
+# A mapping's key is the button id, plus this for what it does while Hypershift is held.
+HYPERSHIFT = 0x100
+ALL_KEYS = [*ALL_BUTTONS, *(b | HYPERSHIFT for b in ALL_BUTTONS)]
+PAGE = 256  # macro memory is handed out in pages
 
 
 class MouseError(Exception):
@@ -61,7 +65,8 @@ class State:
     sleep_minutes: int | None = None
     scroll: dict | None = None
     lights: dict | None = None
-    buttons: dict = field(default_factory=dict)  # button id -> 7 action bytes
+    buttons: dict = field(default_factory=dict)  # mapping key -> 7 action bytes
+    macro_memory: tuple | None = None  # (free, total) bytes
 
 
 def build_report(cls, cmd, size, args=()):
@@ -243,23 +248,89 @@ class Mouse:
         self.query(0x0F, 0x04, 3, [STORED, zone, light.brightness])
 
     # Buttons
-    def button(self, button_id):
+    def button(self, key):
         # The reply's layer byte repeats the last layer written, so it isn't compared.
-        return bytes(self.query(0x02, 0x8C, 10, [STORED, button_id, 0], echo=2)[3:10])
+        args = [STORED, key & 0xFF, key >> 8]
+        return bytes(self.query(0x02, 0x8C, 10, args, echo=2)[3:10])
 
-    def set_button(self, button_id, action):
+    def set_button(self, key, action):
         action = bytes(action)
-        if len(action) != 7 or button_id not in ALL_BUTTONS:
+        if len(action) != 7 or key not in ALL_KEYS:
             raise ValueError("invalid button mapping")
-        self.query(0x02, 0x0C, 10, [STORED, button_id, 0, *action])
-        self._verify(self.button(button_id), action, "button")
+        self.query(0x02, 0x0C, 10, [STORED, key & 0xFF, key >> 8, *action])
+        self._verify(self.button(key), action, "button")
         try:
             # Also update the working copy so the change applies straight away.
-            self.query(0x02, 0x0C, 10, [LIVE, button_id, 0, *action])
+            self.query(0x02, 0x0C, 10, [LIVE, key & 0xFF, key >> 8, *action])
         except MouseAsleep:
             raise
         except MouseError:
             pass  # The verified stored copy is the one that matters.
+
+    # Macros
+    def macro_memory(self):
+        a = self.query(0x06, 0x8E, 14)
+        return int.from_bytes(a[6:10], "big"), int.from_bytes(a[2:6], "big")
+
+    def macro_length(self, macro_id):
+        """None when the mouse has no such macro."""
+        try:
+            a = self.query(0x06, 0x88, 6, _u16(macro_id), echo=2)
+        except MouseAsleep:
+            raise
+        except MouseError:
+            return None
+        return int.from_bytes(a[2:6], "big") or None
+
+    def macro(self, macro_id):
+        data = b""
+        length = self.macro_length(macro_id) or 0
+        while len(data) < length:
+            n = min(64, length - len(data))
+            args = [*_u16(macro_id), *len(data).to_bytes(4, "big"), n]
+            data += bytes(self.query(0x06, 0x89, 7 + n, args, echo=6)[7:7 + n])
+        return data
+
+    def put_macro(self, macro_id, data, owned):
+        """Store a macro and return its id.
+
+        Only an `owned` id, one this app wrote before, may be replaced. Otherwise the
+        next free id is used, so macros made by other software are left alone.
+        """
+        if not owned:
+            while self.macro_length(macro_id) is not None:
+                macro_id += 1
+        present = self.macro_length(macro_id) is not None
+        if present and self.macro(macro_id) == data:
+            return macro_id
+        if self.macro_memory()[0] < (len(data) + PAGE - 1) // PAGE * PAGE + PAGE:
+            raise MouseError("The mouse's macro memory is full. Nothing was changed.")
+        if present:
+            self.delete_macro(macro_id)
+        self._once(lambda: self.query(0x06, 0x08, 6, [*_u16(macro_id),
+                                                      *len(data).to_bytes(4, "big")]),
+                   lambda: self.macro_length(macro_id) == len(data))
+        for at in range(0, len(data), 64):
+            part = data[at:at + 64]
+            self.query(0x06, 0x09, 7 + len(part),
+                       [*_u16(macro_id), *at.to_bytes(4, "big"), len(part), *part])
+        self._verify(self.macro(macro_id), data, "macro")
+        return macro_id
+
+    def delete_macro(self, macro_id):
+        self._once(lambda: self.query(0x06, 0x03, 2, _u16(macro_id)),
+                   lambda: self.macro_length(macro_id) is None)
+
+    @staticmethod
+    def _once(command, already_done):
+        """For commands that are refused when a lost answer makes `query` repeat them."""
+        try:
+            command()
+        except MouseAsleep:
+            raise
+        except MouseError:
+            if not already_done():
+                raise
 
     @staticmethod
     def _verify(actual, wanted, what):
@@ -272,14 +343,14 @@ class Mouse:
 
     def buttons(self):
         result = {}
-        for button_id in ALL_BUTTONS:
-            action = self._optional(lambda: self.button(button_id))
+        for key in ALL_KEYS:
+            action = self.optional(lambda: self.button(key))
             if action is not None:
-                result[button_id] = action
+                result[key] = action
         return result
 
     @staticmethod
-    def _optional(read):
+    def optional(read):
         """None for a setting this mouse refuses; still fail if it stops answering."""
         try:
             return read()
@@ -289,7 +360,8 @@ class Mouse:
             return None
 
     def read_state(self):
-        o = self._optional
+        o = self.optional
         return State(self.transport.connection, self.firmware(), self.battery(),
                      bool(o(self.charging)), o(self.plate), o(self.dpi), o(self.poll_rate),
-                     o(self.sleep_minutes), o(self.scroll), o(self.lights), self.buttons())
+                     o(self.sleep_minutes), o(self.scroll), o(self.lights), self.buttons(),
+                     o(self.macro_memory))

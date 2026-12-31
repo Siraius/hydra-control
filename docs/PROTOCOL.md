@@ -15,5 +15,17 @@ No code was copied from these projects; the command formats were cross-checked a
 
 Reads use the write command plus 0x80. All commands use transaction id 0x1F.
 
-Not implemented because no verified format was found: Hypershift, onboard profile slots,
-macros, media keys, Bluetooth, and polling above 1000 Hz.
+- naga-synapse `PROTOCOL.md` (verified on a V2 Pro) and OpenRazer pull request 2962:
+  Hypershift is layer 1 of the button command; actions `0C 01 01` hold for Hypershift,
+  `0A 02 <usage u16>` media key, `03 03 <id u16> <times>` / `04 02 <id>` / `05 02 <id>` macro
+  played N times / while held / toggled, `00` off. Macro memory: 06/8E usage, 06/88 length,
+  06/08 create, 06/09 write, 06/89 read, 06/03 delete. Steps: `01`/`02 <usage>` key down/up,
+  `08 <mask>` mouse buttons, `11 <ms>` and `12 <ms u16>` waits.
+
+The macro, media and Hypershift formats have not been confirmed on a V3 Pro yet. Macros and
+mappings are read back after writing, and a button is only changed once its macro reads back
+correctly. Button 39 ships as `0C 01 01`, hold for
+Hypershift. Serpentis calls it the button behind the wheel; it may be the ring-finger button.
+
+Deliberately not used: formatting macro memory (06/0A). Not implemented: onboard profile
+slots (profiles are kept on the computer), Bluetooth, and polling above 1000 Hz.

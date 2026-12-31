@@ -60,7 +60,7 @@ QPushButton:disabled {{ color: {FAINT}; background: {PANEL}; }}
 #capture:hover {{ border-color: {MUTED}; background: {BG}; }}
 #capture:checked {{ border: 1px solid {ACCENT}; color: {ACCENT_HOVER}; }}
 
-QComboBox, QSpinBox {{ background: {BG}; border: 1px solid {LINE}; border-radius: 8px;
+QComboBox, QSpinBox, QLineEdit {{ background: {BG}; border: 1px solid {LINE}; border-radius: 8px;
     padding: 7px 10px; min-height: 18px; selection-background-color: {ACCENT};
     selection-color: {ON_ACCENT}; }}
 QComboBox:hover, QSpinBox:hover {{ border-color: {FAINT}; }}
@@ -80,6 +80,19 @@ QSlider::sub-page:horizontal {{ height: 6px; border-radius: 3px; background: {AC
 QSlider::handle:horizontal {{ width: 18px; height: 18px; margin: -6px 0; border-radius: 9px;
     background: {TEXT}; }}
 QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {{ background: {ACCENT_HOVER}; }}
+QListWidget {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 10px; padding: 5px;
+    outline: none; }}
+QListWidget::item {{ padding: 7px 9px; border-radius: 6px; border: 1px solid transparent; }}
+QListWidget::item:hover {{ background: {RAISED}; }}
+QListWidget::item:selected {{ background: {HOVER}; color: {TEXT}; border-color: {FAINT}; }}
+QMenu {{ background: {RAISED}; border: 1px solid {LINE}; padding: 6px; }}
+QMenu::item {{ padding: 8px 26px 8px 12px; border-radius: 6px; }}
+QMenu::item:selected {{ background: {HOVER}; }}
+QMenu::item:disabled {{ color: {FAINT}; }}
+QMenu::separator {{ height: 1px; background: {LINE}; margin: 6px 4px; }}
+#profile::menu-indicator {{ image: url("{_asset('chevron.svg')}"); width: 11px;
+    subcontrol-origin: padding; subcontrol-position: center right; right: 10px; }}
+#profile {{ padding-right: 28px; }}
 QScrollArea, #scrollbody {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
 QScrollBar::handle:vertical {{ background: {HOVER}; border-radius: 4px; min-height: 30px; margin: 1px; }}
