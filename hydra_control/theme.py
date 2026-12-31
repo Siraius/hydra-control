@@ -41,6 +41,8 @@ QPushButton:disabled {{ color: {FAINT}; background: {PANEL}; }}
 #primary:hover {{ background: {ACCENT_HOVER}; }}
 #primary:focus {{ border-color: {TEXT}; }}
 #primary:disabled {{ background: {RAISED}; border-color: {RAISED}; color: {FAINT}; }}
+#updatebar {{ background: {RAISED}; border-bottom: 1px solid {LINE}; }}
+#update {{ border-color: {ACCENT}; color: {ACCENT_HOVER}; padding: 5px 12px; }}
 #quiet {{ background: transparent; border-color: transparent; color: {MUTED}; }}
 #quiet:hover {{ color: {TEXT}; background: {RAISED}; }}
 #quiet:focus {{ border-color: {FAINT}; }}

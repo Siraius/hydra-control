@@ -5,7 +5,7 @@ It talks to the mouse directly, so it needs no OpenRazer driver and no backgroun
 
 ![The Buttons page, with a drawing of the mouse and its mappings](docs/buttons.png)
 
-> **Status:** version 0.4.1 has only been tested against a simulated mouse. The macro, media
+> **Status:** the app has only been tested against a simulated mouse. The macro, media
 > key and Hypershift commands were documented on the Naga V2 Pro and still need confirming on
 > a V3 Pro. Start with the [read-only check](#check-the-connection).
 
@@ -34,8 +34,8 @@ run this inside it as your normal user:
 bash install.sh
 ```
 
-The installer uses `sudo` for two things: installing `pyside6` and `qt6-svg` if they're missing,
-and adding a udev rule that lets you access the mouse without root. Everything else goes into
+The installer uses `sudo` for two things: installing `pyside6`, `qt6-svg` and `python-pytest` if they're
+missing, and adding a udev rule that lets you access the mouse without root. Everything else goes into
 your home folder. If the app can't open the mouse, unplug its cable or receiver and plug it
 back in.
 
@@ -47,27 +47,29 @@ To remove the app, but keep your profiles, macros and mapping backup:
 bash uninstall.sh
 ```
 
-## Update
+## Updates
 
-```bash
-bash update.sh
-```
+The app updates itself if you installed it from a Git clone; keep that folder. When it opens,
+and every six hours after that, it checks GitHub for a new version of the branch you cloned.
+It tests the new version on the simulated mouse, installs it only if the tests pass, and then
+shows a **Restart to update** button. Your profiles, macros and mapping backup are not touched.
 
-This downloads the latest version, tests it on the simulated mouse, and installs it only if the
-tests pass. It never touches your profiles, macros or mapping backup. It may ask for your
-password the first time, to install `python-pytest`.
-
-If you changed the code yourself, test and install your version without downloading:
+Automatic updates wait while the folder has uncommitted or unpushed changes, so your own edits
+are safe. Push them and the app installs them by itself, or test and install them right away:
 
 ```bash
 bash update.sh --local
 ```
 
-If an update causes trouble, switch back to the version you had before:
+If an update causes trouble, switch back to the version you had before. The app then skips that
+update and waits for a newer one:
 
 ```bash
 bash update.sh --undo
 ```
+
+To update by hand, run `bash update.sh`. The result of the last automatic check is in
+`~/.config/hydra-control/update.log`.
 
 ## Check the connection
 

@@ -163,18 +163,18 @@ class MacroPage(QWidget):
         chosen = list(self.library.macros.values())[row] if row >= 0 else None
         if chosen is self.macro:
             return
-        if self._may_leave():
+        if self.may_leave():
             self._show(chosen)
         else:
             self.show_library()
 
-    def _may_leave(self):
+    def may_leave(self):
         return not self.apply.isEnabled() or QMessageBox.question(
             self, "Unsaved macro", f"Discard your changes to {self.macro.name}?",
             QMessageBox.Discard | QMessageBox.Cancel) == QMessageBox.Discard
 
     def new(self):
-        if self._may_leave():
+        if self.may_leave():
             self.show_library(self.library.new_macro())
             self.name.setFocus()
             self.name.selectAll()

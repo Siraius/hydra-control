@@ -1,8 +1,9 @@
 """The main window and the thread that talks to the mouse."""
 import os
 import queue
+import sys
 
-from PySide6.QtCore import QObject, QSocketNotifier, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QSocketNotifier, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
@@ -124,6 +125,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self._top_bar())
+        layout.addWidget(self._update_bar())
         self.body = QStackedWidget()
         self.body.addWidget(self._welcome())
         self.body.addWidget(self.pages)
@@ -225,6 +227,18 @@ class MainWindow(QMainWindow):
         row.addWidget(self.refresh_button)
         return bar
 
+    def _update_bar(self):
+        self.update_bar = QFrame()
+        self.update_bar.setObjectName("updatebar")
+        row = QHBoxLayout(self.update_bar)
+        row.setContentsMargins(24, 6, 16, 6)
+        row.addWidget(label("A new version of Hydra Control is installed."))
+        row.addStretch()
+        self.restart = button("Restart to update", "update", self._restart)
+        row.addWidget(self.restart)
+        self.update_bar.hide()
+        return self.update_bar
+
     def _welcome(self):
         page = QWidget()
         page.setObjectName("page")
@@ -269,6 +283,16 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._place_toast()
+
+    # Updates
+    def use_updater(self, updater):
+        updater.updated.connect(self.update_bar.show)
+        updater.problem.connect(lambda text: self._notify(text, error=True))
+
+    def _restart(self):
+        if self.macros.may_leave():
+            self.close()  # lets go of the mouse first
+            QProcess.startDetached(sys.executable, ["-P", "-m", "hydra_control", *sys.argv[1:]])
 
     # Talking to the mouse
     def _submit(self, job, callback):

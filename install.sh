@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install Hydra Control for the current user. Uses sudo only for pyside6 and the udev rule.
+# Install Hydra Control for the current user. Uses sudo only for packages and the udev rule.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 if [[ $EUID -eq 0 ]]; then
@@ -9,8 +9,8 @@ fi
 app="$HOME/.local/share/hydra-control"
 bin="$HOME/.local/bin"
 
-if ! /usr/bin/python3 -c 'import PySide6.QtWidgets, PySide6.QtSvg' 2>/dev/null; then
-    sudo pacman -S --needed pyside6 qt6-svg
+if ! /usr/bin/python3 -c 'import pytest, PySide6.QtWidgets, PySide6.QtSvg' 2>/dev/null; then
+    sudo pacman -S --needed pyside6 qt6-svg python-pytest
 fi
 
 # Prepare the new copy beside the installed one and make sure it starts.
@@ -23,6 +23,14 @@ if ! QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$new" /usr/
     rm -rf "$new"
     echo "The new version doesn't start (see above), so nothing was changed." >&2
     exit 1
+fi
+
+# Where automatic updates come from, and which version this is.
+if [[ -e .git ]]; then
+    pwd > "$new/source"
+    if [[ -z "$(git status --porcelain --untracked-files=no)" ]]; then
+        git rev-parse HEAD > "$new/commit"
+    fi
 fi
 
 rule=/etc/udev/rules.d/70-hydra-control.rules
@@ -44,7 +52,7 @@ if [[ -e /etc/udev/rules.d/70-naga-tuner.rules ]]; then
 fi
 
 # Swap it in. The old copy stays for "update.sh --undo", unless nothing changed.
-if [[ -d "$app" ]] && ! diff -rq -x __pycache__ "$app" "$new" >/dev/null; then
+if [[ -d "$app" ]] && ! diff -rq -x __pycache__ "$app/hydra_control" "$new/hydra_control" >/dev/null; then
     rm -rf "$app.previous"
     mv "$app" "$app.previous"
 else
