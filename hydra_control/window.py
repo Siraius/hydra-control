@@ -302,9 +302,14 @@ class MainWindow(QMainWindow):
         self.plate_events += 1
         self._show_plate(plate)
 
+    def _follow_plate(self, plate):
+        self.buttons.show_plate(plate)
+        if plate:
+            self.lighting.stage.set_plate(plate)
+
     def _show_plate(self, plate):
         if plate != self.buttons.attached:
-            self.buttons.show_plate(plate)
+            self._follow_plate(plate)
             self._notify(f"{plate}-button plate attached" if plate else "Side plate removed")
 
     def _show_battery(self, percent, charging):
@@ -316,7 +321,7 @@ class MainWindow(QMainWindow):
         self.info.setToolTip(f"Firmware {s.firmware}")
         self._show_battery(s.battery, s.charging)
         self.buttons.show_state(s.buttons)
-        self.buttons.show_plate(s.plate)
+        self._follow_plate(s.plate)
         if path := find_event_node(s.connection):
             self.watcher.start(path)
         self.pointer.show_dpi(s.dpi)
