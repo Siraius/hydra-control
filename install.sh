@@ -9,8 +9,20 @@ fi
 app="$HOME/.local/share/hydra-control"
 bin="$HOME/.local/bin"
 
-if ! /usr/bin/python3 -c 'import pytest, PySide6.QtWidgets, PySide6.QtSvg' 2>/dev/null; then
-    sudo pacman -S --needed pyside6 qt6-svg python-pytest
+# Dependencies: install what's missing, then make sure it really works.
+needs='import sys, pytest, PySide6.QtWidgets, PySide6.QtSvg; assert sys.version_info >= (3, 11)'
+if ! /usr/bin/python3 -c "$needs" 2>/dev/null || ! command -v cmp >/dev/null; then
+    if ! command -v pacman >/dev/null; then
+        echo "Hydra Control needs CachyOS or another Arch-based system." >&2
+        exit 1
+    fi
+    echo "Installing what the app needs…"
+    sudo pacman -S --needed --noconfirm pyside6 qt6-svg python-pytest diffutils
+    if ! /usr/bin/python3 -c "$needs"; then
+        echo "The packages are installed but don't work (see above). Update your system with" >&2
+        echo "sudo pacman -Syu, then run this again. Nothing else was changed." >&2
+        exit 1
+    fi
 fi
 
 # Prepare the new copy beside the installed one and make sure it starts.
@@ -36,8 +48,10 @@ fi
 rule=/etc/udev/rules.d/70-hydra-control.rules
 if ! cmp -s packaging/70-hydra-control.rules "$rule"; then
     sudo install -Dm644 packaging/70-hydra-control.rules "$rule"
-    sudo udevadm control --reload-rules
-    sudo udevadm trigger --action=add --subsystem-match=hidraw
+    if ! { sudo udevadm control --reload-rules &&
+        sudo udevadm trigger --action=add --subsystem-match=hidraw; }; then
+        echo "Restart your computer so the app gets access to the mouse." >&2
+    fi
 fi
 
 # Version 0.1 was called Naga Tuner: carry over its mapping backup, then remove it.

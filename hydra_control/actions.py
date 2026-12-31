@@ -16,7 +16,7 @@ MOUSE_BUTTONS = {"Left click": 1, "Right click": 2, "Middle click": 3, "Back": 4
 _KEYS = [(c, 0x04 + i, code) for i, (c, code) in enumerate(zip(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
     [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20,
-     22, 47, 17, 45, 21, 44]))]
+     22, 47, 17, 45, 21, 44], strict=True))]
 _KEYS += [(c, 0x1E + i, 2 + i) for i, c in enumerate("1234567890")]
 _KEYS += [("Enter", 0x28, 28), ("Esc", 0x29, 1), ("Backspace", 0x2A, 14), ("Tab", 0x2B, 15),
           ("Space", 0x2C, 57), ("-", 0x2D, 12), ("=", 0x2E, 13), ("[", 0x2F, 26),

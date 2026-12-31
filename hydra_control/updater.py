@@ -10,7 +10,7 @@ _MESSAGES = {
     11: "An update is waiting. {folder} has changes of your own, so it wasn't installed.",
     12: "A new version failed its tests, so you still have the working one.",
     13: "An update needs your password. Run: bash {folder}/update.sh",
-    14: "GitHub refused the update check. Run: gh auth login",
+    14: "GitHub refused the update check. Details: {log}",
     15: "",  # offline: nothing worth interrupting for
 }
 

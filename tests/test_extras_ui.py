@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from hydra_control import actions, library, macros
 from hydra_control.mouse import HYPERSHIFT
-from test_ui import click, settle, window  # noqa: F401
+from test_ui import click, settle
 
 
 def menu(w):
@@ -144,7 +144,7 @@ def test_failed_macro_update_can_be_repeated(window):
 
 
 def test_recording(window):
-    w, page = window, window.macros
+    page = window.macros
     page.new()
 
     def press(kind, key, evdev, repeat=False):

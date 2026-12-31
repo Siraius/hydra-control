@@ -2,7 +2,7 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 from hydra_control.updater import Updater, source_folder
-from test_ui import app, wait, window  # noqa: F401
+from test_ui import app, wait
 
 
 def script(folder, body):
@@ -13,7 +13,7 @@ def script(folder, body):
 
 @pytest.mark.parametrize("code, said", [
     (0, None), (15, None), (10, "updated"), (11, "changes of your own"), (12, "failed its tests"),
-    (13, "password"), (14, "gh auth login"), (1, "Details")])
+    (13, "password"), (14, "GitHub refused"), (1, "Details")])
 def test_outcomes(tmp_path, code, said):
     app()
     folder = script(tmp_path / "my project", f'[ "$1" = --auto ] && echo hi && exit {code}')

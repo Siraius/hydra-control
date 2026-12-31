@@ -1,0 +1,63 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Arch changes all the time: catch a Qt or Python update that breaks the app.
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: shellcheck ./*.sh
+      - run: pipx run ruff==0.16.9 check .
+
+  arch:
+    name: Install and test on Arch
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 15
+    steps:
+      - name: Prepare a normal user, without the app's dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git sudo
+          useradd -m user
+          echo "user ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/user
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: chown -R user .
+      - name: Install with the one-line installer
+        run: sudo -u user -H env HYDRA_SOURCE="$PWD" bash -c 'bash < get.sh'
+      - name: Start the installed app
+        run: |
+          sudo -u user -H sh -c '
+            set -e
+            cd
+            .local/bin/hydra-control --version
+            .local/bin/hydra-control --demo --status'
+      - name: Run the tests
+        run: sudo -u user -H env QT_QPA_PLATFORM=offscreen python3 -m pytest -q
+      - name: Uninstall
+        run: |
+          sudo -u user -H sh -c '
+            set -e
+            cd
+            bash .local/share/hydra-control-source/uninstall.sh
+            test ! -e .local/share/hydra-control
+            test ! -e .local/share/hydra-control-source
+            test ! -e .local/bin/hydra-control'

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QSlider, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import actions, theme
-from .mouse import HYPERSHIFT, DPI_MAX, DPI_MIN, EFFECTS, MAX_STAGES, POLL_RATES, ZONES, Dpi, Light
+from .mouse import HYPERSHIFT, DPI_MAX, DPI_MIN, EFFECTS, MAX_STAGES, POLL_RATES, ZONES, Dpi
 from .stage import Stage, button_name
 from .widgets import DpiTrack, KeyCapture, Segmented, Switch, WheelFeel, button, label, spin
 
@@ -525,14 +525,14 @@ class PointerPage(QWidget):
         self.show_dpi(self.saved)
 
     def _sync(self):
-        for i, (cell, use, spin) in enumerate(self.cells):
+        for i, (cell, use, dpi) in enumerate(self.cells):
             cell.setVisible(i < len(self.stages))
             if i < len(self.stages):
                 use.setChecked(i == self.active)
                 use.setText(f"Stage {i + 1} · in use" if i == self.active else f"Stage {i + 1}")
-                spin.blockSignals(True)
-                spin.setValue(self.stages[i][0])
-                spin.blockSignals(False)
+                dpi.blockSignals(True)
+                dpi.setValue(self.stages[i][0])
+                dpi.blockSignals(False)
         self.track.show_values([x for x, _ in self.stages], self.active)
         self.add.setEnabled(0 < len(self.stages) < MAX_STAGES)
         self.remove.setEnabled(len(self.stages) > 1)

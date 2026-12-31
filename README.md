@@ -1,5 +1,7 @@
 # Hydra Control
 
+[![CI](https://github.com/Siraius/hydra-control/actions/workflows/ci.yml/badge.svg)](https://github.com/Siraius/hydra-control/actions/workflows/ci.yml)
+
 A settings app for the **Razer Naga V3 Pro** on CachyOS and other Arch-based Linux systems.
 It talks to the mouse directly, so it needs no OpenRazer driver and no background service.
 
@@ -27,35 +29,36 @@ It talks to the mouse directly, so it needs no OpenRazer driver and no backgroun
 
 ## Install
 
-You need an Arch-based system with `pacman`. Get the project folder onto your computer, then
-run this inside it as your normal user:
+On CachyOS or another Arch-based system, paste this into a terminal:
 
 ```bash
-bash install.sh
+curl -fsSL https://raw.githubusercontent.com/Siraius/hydra-control/main/get.sh | bash
 ```
 
-The installer uses `sudo` for two things: installing `pyside6`, `qt6-svg` and `python-pytest` if they're
-missing, and adding a udev rule that lets you access the mouse without root. Everything else goes into
-your home folder. If the app can't open the mouse, unplug its cable or receiver and plug it
-back in.
+It asks for your password for two things: installing `pyside6`, `qt6-svg` and `python-pytest` if
+they're missing, and adding a udev rule that lets you use the mouse without root. Everything else
+goes into your home folder. If the app can't open the mouse, unplug its cable or receiver and
+plug it back in.
 
-Open **Hydra Control** from your app menu, or run `~/.local/bin/hydra-control`.
+Then open **Hydra Control** from your app menu, or run `~/.local/bin/hydra-control`.
 
 To remove the app, but keep your profiles, macros and mapping backup:
 
 ```bash
-bash uninstall.sh
+bash ~/.local/share/hydra-control-source/uninstall.sh
 ```
+
+To work on the code, clone the repository wherever you like and run `bash install.sh` inside it.
+The app then updates from that folder instead.
 
 ## Updates
 
-The app updates itself if you installed it from a Git clone; keep that folder. When it opens,
-and every six hours after that, it checks GitHub for a new version of the branch you cloned.
-It tests the new version on the simulated mouse, installs it only if the tests pass, and then
-shows a **Restart to update** button. Your profiles, macros and mapping backup are not touched.
+The app updates itself. When it opens, and every six hours after that, it checks GitHub for a
+new version. It tests that version on the simulated mouse, installs it only if the tests pass,
+and then shows a **Restart to update** button. Your profiles, macros and mapping backup are not touched.
 
-Automatic updates wait while the folder has uncommitted or unpushed changes, so your own edits
-are safe. Push them and the app installs them by itself, or test and install them right away:
+Automatic updates wait while the source folder has uncommitted or unpushed changes, so your own
+edits are safe. Push them and the app installs them by itself, or test and install them right away:
 
 ```bash
 bash update.sh --local
@@ -68,8 +71,9 @@ update and waits for a newer one:
 bash update.sh --undo
 ```
 
-To update by hand, run `bash update.sh`. The result of the last automatic check is in
-`~/.config/hydra-control/update.log`.
+To update by hand, run `bash update.sh`. These commands go in the source folder, which is
+`~/.local/share/hydra-control-source` unless you cloned it elsewhere. The result of the last
+automatic check is in `~/.config/hydra-control/update.log`.
 
 ## Check the connection
 
@@ -118,6 +122,9 @@ Run the tests, which need `pytest` and use the simulated mouse:
 ```bash
 QT_QPA_PLATFORM=offscreen python3 -m pytest
 ```
+
+GitHub runs the same tests on a fresh Arch system for every push and once a week, including the
+one-line installer. The weekly run is there to notice when a system update breaks the app.
 
 | Path | Purpose |
 |---|---|

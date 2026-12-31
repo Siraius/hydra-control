@@ -10,8 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from hydra_control import actions, backup, theme
-from hydra_control.demo import DemoTransport
-from hydra_control.mouse import HYPERSHIFT, Mouse, MouseNotFound
+from hydra_control.mouse import HYPERSHIFT, MouseNotFound
 from hydra_control.window import MainWindow
 
 
@@ -25,21 +24,9 @@ def wait(condition):
 
 
 def app():
-    a = QApplication.instance() or QApplication([])
-    theme.apply(a)
-    return a
-
-
-@pytest.fixture
-def window(tmp_path):
-    app()
-    t = DemoTransport()
-    w = MainWindow(lambda: Mouse(t, sleep=lambda _: None), tmp_path / "backup.json")
-    w.transport = t
-    w.show()
-    wait(lambda: not w.busy)
-    yield w
-    w.close()
+    if not QApplication.instance():
+        theme.apply(QApplication([]))  # only once: it restyles every window there is
+    return QApplication.instance()
 
 
 def settle(w):

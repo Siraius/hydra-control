@@ -40,8 +40,8 @@ main() {
             exit 1
         fi
     fi
-    have_packages || sudo pacman -S --needed pyside6 qt6-svg python-pytest
-    echo "Testing on a simulated mouse (up to a minute)…"
+    have_packages || sudo pacman -S --needed --noconfirm pyside6 qt6-svg python-pytest diffutils
+    echo "Testing on a simulated mouse…"
     if ! run_tests .; then
         echo >&2
         echo "The tests failed, so nothing was installed. Your current version still works." >&2
@@ -53,7 +53,8 @@ main() {
 }
 
 have_packages() {
-    /usr/bin/python3 -c 'import pytest, PySide6.QtWidgets, PySide6.QtSvg' 2>/dev/null
+    /usr/bin/python3 -c 'import pytest, PySide6.QtWidgets, PySide6.QtSvg' 2>/dev/null \
+        && command -v cmp >/dev/null
 }
 
 run_tests() {
@@ -95,7 +96,7 @@ automatic() {
         exit 12
     fi
     git merge --quiet --ff-only "$new" || exit 11
-    cp -r "$app/hydra_control" "$copy/before"
+    cp -R "$app/hydra_control" "$copy/before"
     bash install.sh
     diff -rq -x __pycache__ "$copy/before" "$app/hydra_control" >/dev/null || exit 10
 }

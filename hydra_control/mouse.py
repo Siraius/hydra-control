@@ -344,7 +344,7 @@ class Mouse:
     def buttons(self):
         result = {}
         for key in ALL_KEYS:
-            action = self.optional(lambda: self.button(key))
+            action = self.optional(lambda key=key: self.button(key))
             if action is not None:
                 result[key] = action
         return result
