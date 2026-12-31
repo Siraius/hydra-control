@@ -263,3 +263,22 @@ def test_lighting_preview_only_redraws_the_glow(window, monkeypatch):
     window.lighting._change(effect=0)
     stage.grab()
     assert not stage.clock.isActive() and stage._glow_area.isEmpty()
+
+
+def test_mouse_is_left_alone_while_minimized(window):
+    w, t = window, window.transport
+
+    def tick():
+        t.sent.clear()
+        w._tick()
+        done = []
+        w.worker.submit(lambda m: 1, done.append)
+        wait(lambda: done)
+        return len(t.sent)
+    assert tick() == 1
+    w.showMinimized()
+    assert tick() == 0
+    t.values[0, 0x39] = [4]  # a swap in the meantime shows up once you're back
+    w.showNormal()
+    wait(lambda: not w._out_of_sight())
+    assert tick() == 1 and w.buttons.attached == 6

@@ -314,9 +314,14 @@ class MainWindow(QMainWindow):
             self._set_connected(False)
         self._submit(lambda m: m.read_state(), self._show)
 
+    def _out_of_sight(self):
+        # Wayland doesn't tell programs they're minimized, only that nothing shows.
+        handle = self.windowHandle()
+        return self.isMinimized() or bool(handle) and not handle.isExposed()
+
     def _tick(self):
-        if self.busy:
-            return
+        if self.busy or self._out_of_sight():
+            return  # leave the mouse alone while nobody is looking
         self.ticks += 1
         if not self.connected:
             self.refresh()
