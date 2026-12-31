@@ -1,38 +1,109 @@
 # Hydra Control
 
-Settings app for the Razer Naga V3 Pro on CachyOS and other Arch-based systems. It talks
-to the mouse directly, so it needs no OpenRazer driver and no background service.
+A settings app for the **Razer Naga V3 Pro** on CachyOS and other Arch-based Linux systems.
+It talks to the mouse directly, so it needs no OpenRazer driver and no background service.
 
-- Click any button on a picture of your mouse to change it
-- Remap the side, wheel, top and ring-finger buttons to keys, key combinations, mouse
-  buttons, media keys or macros, or turn them off
-- Hypershift: a second set of mappings while you hold the ring-finger button (or another)
-- Macros: record keys or build them step by step; they play from the mouse itself
-- Profiles: save all settings under a name and switch between them from the top bar
-- Shows which side plate is attached and follows it when you swap
-- DPI stages, polling rate and sleep timer
-- Wheel feel, scroll acceleration and Smart Reel
-- Lighting per zone, and battery level
+![The Buttons page, with a drawing of the mouse and its mappings](docs/buttons.png)
 
-Works over the USB cable (1532:00e7) and the 2.4 GHz receiver (1532:00e8), not Bluetooth.
+> **Status:** version 0.4.1 has only been tested against a simulated mouse. The macro, media
+> key and Hypershift commands were documented on the Naga V2 Pro and still need confirming on
+> a V3 Pro. Start with the [read-only check](#check-the-connection).
+
+## Features
+
+- **Buttons:** click a button on the drawing and give it a key, shortcut, mouse action, media
+  key or macro, or turn it off. Covers the side plates, wheel, top and ring-finger buttons.
+- **Side plates:** detects the attached 12-, 6- or 2-button plate and follows it when you swap.
+- **Hypershift:** a second set of mappings while you hold the ring-finger button, or another
+  button you choose.
+- **Macros:** record keys or build them step by step. They play from the mouse itself, so the
+  app doesn't need to be open.
+- **Profiles:** save all settings under a name and switch between them from the top bar.
+- **Pointer:** up to five DPI stages (100 to 50,000), polling rate and sleep timer.
+- **Scroll wheel:** tactile, free spin or precision mode, Smart Reel and acceleration.
+- **Lighting:** effect, color and brightness for the side buttons, logo and wheel.
+
+![The Macros page, with the steps of a macro](docs/macros.png)
 
 ## Install
 
-    bash install.sh
+You need an Arch-based system with `pacman`. Get the project folder onto your computer, then
+run this inside it as your normal user:
 
-## Check the connection (changes nothing)
+```bash
+bash install.sh
+```
 
-    ~/.local/bin/hydra-control --status
+The installer uses `sudo` for two things: installing `pyside6` and `qt6-svg` if they're missing,
+and adding a udev rule that lets you access the mouse without root. Everything else goes into
+your home folder. If the app can't open the mouse, unplug its cable or receiver and plug it
+back in.
 
-Try the interface without a mouse with `--demo`. Remove the app with `bash uninstall.sh`.
+Open **Hydra Control** from your app menu, or run `~/.local/bin/hydra-control`.
 
-Before its first button change, the app saves your mappings to
-`~/.config/hydra-control/original-buttons.json`; "Restore original mappings" puts them back. Profiles and macros are kept in `library.json` in the same folder.
+To update, get the new version and run `install.sh` again. To remove the app:
 
-Macros live in the mouse's memory. The app never erases that memory or macros made by other
-software. Space from deleted or edited macros only comes back when Razer's own software
-cleans it up; the Macros page shows how much is left.
+```bash
+bash uninstall.sh
+```
 
-Tests: `QT_QPA_PLATFORM=offscreen python3 -m pytest`
+## Check the connection
 
-Not affiliated with Razer. Protocol sources: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+This only reads from the mouse and changes nothing:
+
+```bash
+~/.local/bin/hydra-control --status
+```
+
+To look around without a mouse:
+
+```bash
+~/.local/bin/hydra-control --demo
+```
+
+## Your settings
+
+Settings are saved on the mouse, so they work without the app open. Two files are kept in
+`~/.config/hydra-control/`:
+
+| File | Contents |
+|---|---|
+| `original-buttons.json` | Your mappings from before the app first changed any. **Restore original mappings** puts them back. |
+| `library.json` | Your profiles and macros. |
+
+## Limits
+
+- Works over the USB cable (`1532:00e7`) and the 2.4 GHz receiver (`1532:00e8`), not Bluetooth.
+- Polling rates are 125, 500 and 1,000 Hz.
+- Profiles are kept on the computer, so you can't switch them from the mouse.
+- Left and right click can't be remapped, so you can't lock yourself out.
+- Edited and deleted macros keep taking up space on the mouse until Razer's own software cleans
+  it up. The app never erases macro memory or macros made by other software. The Macros page
+  shows how much space is left.
+
+## Development
+
+The app is Python and PySide6, with no other dependencies. Run it from the project folder:
+
+```bash
+python3 -m hydra_control --demo
+```
+
+Run the tests, which need `pytest` and use the simulated mouse:
+
+```bash
+QT_QPA_PLATFORM=offscreen python3 -m pytest
+```
+
+| Path | Purpose |
+|---|---|
+| `hydra_control/transport.py` | Finds the mouse and exchanges raw reports |
+| `hydra_control/mouse.py` | The mouse's commands |
+| `hydra_control/actions.py`, `macros.py` | Button action and macro formats |
+| `hydra_control/library.py` | Profiles and saved macros |
+| `hydra_control/window.py`, `pages.py`, `macro_page.py`, `stage.py` | The interface |
+| `hydra_control/demo.py` | The simulated mouse |
+
+[docs/PROTOCOL.md](docs/PROTOCOL.md) lists where each command format comes from.
+
+Not affiliated with or endorsed by Razer.
