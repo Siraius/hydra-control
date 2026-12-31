@@ -312,7 +312,18 @@ class MainWindow(QMainWindow):
     def refresh(self):
         if not self.connected:
             self._set_connected(False)
-        self._submit(lambda m: m.read_state(), self._show)
+        path = self.backup_path
+
+        def job(m):
+            state = m.read_state()
+            # Nothing can be changed until this copy exists.
+            return state, bool(path) and backup.save_settings(m, state, backup.settings_path(path))
+
+        def finished(result):
+            self._show(result[0])
+            if result[1]:
+                self._notify("Saved a copy of your mouse's settings")
+        self._submit(job, finished)
 
     def _out_of_sight(self):
         # Wayland doesn't tell programs they're minimized, only that nothing shows.
@@ -365,6 +376,7 @@ class MainWindow(QMainWindow):
 
     def _show(self, s):
         self.state = s
+        self.library.on_mouse = {actions.macro_id(a) for a in s.buttons.values()} - {None}
         self.info.setText(s.connection)
         self.info.setToolTip(f"Naga V3 Pro, firmware {s.firmware}")
         self._show_battery(s.battery, s.charging)
@@ -541,6 +553,9 @@ class MainWindow(QMainWindow):
         if lib.active:
             menu.addAction(f"Rename {shown}…", self._rename_profile)
             menu.addAction(f"Delete {shown}…", self._delete_profile)
+        if self.backup_path and backup.settings_path(self.backup_path).exists():
+            menu.addSeparator()
+            menu.addAction("Restore original settings…", self._restore_all)
 
     def _ask_name(self, title, text=""):
         name, ok = QInputDialog.getText(self, title, "Profile name:", text=text)
@@ -600,6 +615,22 @@ class MainWindow(QMainWindow):
         self._notify(f"Switching to {name}…")
         self._submit(job, finished)
         # Read everything back, so the app shows the truth even if a step failed.
+        self._submit(lambda m: m.read_state(), self._show)
+
+    def _restore_all(self):
+        if QMessageBox.question(
+                self, "Restore original settings", "Put the buttons, pointer, scroll wheel and "
+                "lighting back to how they were when Hydra Control first connected? Your saved "
+                "profiles and macros are kept.") != QMessageBox.Yes:
+            return
+        path = backup.settings_path(self.backup_path)
+
+        def finished(_):
+            self.library.active = None
+            self._save_library()
+            self._notify("Original settings restored")
+        self._notify("Restoring your original settings…")
+        self._submit(lambda m: backup.restore_settings(m, m.read_state(), path), finished)
         self._submit(lambda m: m.read_state(), self._show)
 
     def _restore(self):

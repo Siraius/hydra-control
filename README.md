@@ -91,12 +91,13 @@ To look around without a mouse:
 
 ## Your settings
 
-Settings are saved on the mouse, so they work without the app open. Two files are kept in
+Settings are saved on the mouse, so they work without the app open. These files are kept in
 `~/.config/hydra-control/`:
 
 | File | Contents |
 |---|---|
 | `original-buttons.json` | Your mappings from before the app first changed any. **Restore original mappings** puts them back. |
+| `original-settings.json` | Everything the mouse reported when the app first connected: buttons, macros on them, pointer, scroll wheel and lighting. Made before anything can be changed, and never overwritten. **Restore original settings** in the profile menu puts it back. |
 | `library.json` | Your profiles and macros. |
 
 ## Limits

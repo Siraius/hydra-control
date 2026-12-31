@@ -225,6 +225,7 @@ def test_swap_keeps_unsaved_change(window):
 
 def test_plate_check_is_silent_when_asleep(window):
     w = window
+    w.toast.hide()
     w.transport.asleep = True
     w._check_plate()
     done = []

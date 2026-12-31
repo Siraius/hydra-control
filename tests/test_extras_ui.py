@@ -1,10 +1,12 @@
 """Macros, media keys, Hypershift and profiles through the interface."""
+import copy
+
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
-from hydra_control import actions, library, macros
-from hydra_control.mouse import HYPERSHIFT
+from hydra_control import actions, backup, library, macros
+from hydra_control.mouse import HYPERSHIFT, Light
 from test_ui import click, settle
 
 
@@ -239,3 +241,51 @@ def test_failed_switch_shows_the_truth(window, monkeypatch):
     settle(w)
     assert w.library.active is None and w.toast.property("error")
     assert w.pointer.poll.value() == 500 and w.buttons.current[0x40] == actions.factory(0x40)
+
+
+def test_original_settings_are_copied_first_and_can_be_restored(window, monkeypatch):
+    w, t = window, window.transport
+    path = backup.settings_path(w.backup_path)
+    assert path.exists() and not any(r[7] < 0x80 for r in t.sent)  # connecting only reads
+    # Start over with a mouse set up by other software: its own macro and a custom wave.
+    path.unlink()
+    foreign = bytes([1, 4, 2, 4])
+    t.macros[0x4800] = bytearray(foreign)
+    t.buttons[1, 0x41] = actions.macro(0x4800, actions.MACRO_TIMES, 1)
+    t.effects[5] = [4, 2, 99, 0, 0, 0, 0, 0, 0, 0]
+    t.effects[4] = [2, 2, 0, 2, 9, 8, 7, 6, 5, 4]
+    w.refresh()
+    settle(w)
+    first = path.read_text()
+
+    def everything():
+        return [{k: v for k, v in t.buttons.items() if k[0]}, copy.deepcopy(
+            [{k: v for k, v in t.values.items() if k != (4, 5)}, t.effects, t.brightness])]
+    before = everything()
+
+    mine = make_macro(w)
+    give_macro(w, 0x41, mine)
+    assert mine.id != 0x4800 and t.macros[0x4800] == foreign  # not ours, so left alone
+    w.pointer.poll.buttons[500].click()
+    settle(w)
+    w.worker.submit(lambda m: [m.set_light(z, Light(1, (1, 2, 3), 10)) for z in (4, 5)], str)
+    w.refresh()
+    settle(w)
+    assert everything() != before and path.read_text() == first
+    del t.macros[0x4800]
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.Yes)
+    menu(w)["Restore original settings…"].trigger()
+    settle(w)
+    assert everything() == before and t.macros[0x4800] == foreign
+    assert mine.id in t.macros and w.library.macros  # the user's own work is kept
+
+
+def test_no_changes_without_a_copy_of_the_original(window):
+    w = window
+    path = backup.settings_path(w.backup_path)
+    path.write_text("damaged")
+    w.connected = False
+    w.refresh()
+    settle(w)
+    assert not w.connected and "Nothing was changed" in w.welcome_text.text()
+    assert path.read_text() == "damaged"

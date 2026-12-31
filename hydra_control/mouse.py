@@ -247,6 +247,18 @@ class Mouse:
             self.query(0x0F, 0x02, len(args), args)
         self.query(0x0F, 0x04, 3, [STORED, zone, light.brightness])
 
+    def effect(self, zone):
+        """The effect exactly as the mouse describes it, with speed, direction and colors."""
+        return bytes(self.query(0x0F, 0x82, 0x0C, [STORED, zone], echo=2)[2:12])
+
+    def restore_light(self, zone, effect, brightness):
+        """Put back what `effect` returned earlier."""
+        if self.effect(zone) != effect and effect[3] <= 2:  # colors that fit in the answer
+            args = [STORED, zone, *effect[:4 + 3 * effect[3]]]
+            self.query(0x0F, 0x02, len(args), args)
+        if self.light(zone).brightness != brightness:
+            self.query(0x0F, 0x04, 3, [STORED, zone, brightness])
+
     # Buttons
     def button(self, key):
         # The reply's layer byte repeats the last layer written, so it isn't compared.

@@ -78,6 +78,7 @@ class Library:
     def __init__(self, path=None):
         self.path = path  # None (demo mode) keeps everything in memory
         self.profiles, self.active, self.macros = {}, None, {}
+        self.on_mouse = set()  # ids the mouse's buttons use, perhaps from other software
         self.problem = ""
         if path and path.exists():
             try:
@@ -111,7 +112,10 @@ class Library:
     def new_macro(self):
         names = {m.name for m in self.macros.values()}
         n = next(n for n in range(1, 10000) if f"Macro {n}" not in names)
-        m = Macro(max(self.macros, default=FIRST_ID - 1) + 1, f"Macro {n}")
+        macro_id = max(self.macros, default=FIRST_ID - 1) + 1
+        while macro_id in self.on_mouse:
+            macro_id += 1
+        m = Macro(macro_id, f"Macro {n}")
         self.macros[m.id] = m
         return m
 
