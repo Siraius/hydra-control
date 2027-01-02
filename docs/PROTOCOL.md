@@ -34,3 +34,17 @@ Hypershift. On the V3 Pro that button sits under the ring finger
 
 Deliberately not used: formatting macro memory (06/0A). Not implemented: onboard profile
 slots (profiles are kept on the computer), Bluetooth, and polling above 1000 Hz.
+
+## Naga V3 Pro battery
+
+The [OpenRazer command definitions](https://github.com/openrazer/openrazer/blob/d2ef6275b0a4b8accc30df10993dd0c2ed7f26dd/driver/razerchromacommon.c#L1057-L1069)
+use 07/80 for battery and 07/84 for charging. Both return their value in argument 1
+(the second argument). The [V3 Pro driver branch](https://github.com/Rainexn0b/openrazer/blob/6af8abdce9fae433e53ac187615263b43a54e525/driver/razermouse_driver.c#L50-L136)
+uses interface 0 over USB and 3 over the receiver. Hydra waits 31 ms and 100 ms,
+respectively, before the first read of these two commands.
+
+[machillef/naga-control](https://github.com/machillef/naga-control/blob/1b884db2de69c94d1b03a614bcb41f1bb6be6539/src/receiver.blood#L101-L106)
+also reads argument 1 on the receiver. Both applications round the raw byte scaled
+from 0–255 to 0–100%. [Rainexn0b/naga-control](https://github.com/Rainexn0b/naga-control/blob/8bbaa97ca2eaec15a579a12f3246873aef7c3421/src/naga_control/adapters/openrazer/capabilities.py#L119-L126)
+uses the [OpenRazer Python client's integer value](https://github.com/Rainexn0b/openrazer/blob/6af8abdce9fae433e53ac187615263b43a54e525/pylib/openrazer/client/devices/__init__.py#L437-L446),
+which discards the fractional part and can show one percentage point less.

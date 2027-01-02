@@ -153,3 +153,38 @@ def test_dpi_buttons_are_named():
                                  (0x0C, "06010200000000", "DPI down")):
         action = bytes.fromhex(raw)
         assert actions.describe(action) == name and actions.factory(button_id) == action
+
+
+@pytest.mark.parametrize(("connection", "delay"), [("Cable", 0.031), ("Wireless", 0.100)])
+def test_naga_battery_reports(connection, delay):
+    transport = DemoTransport()
+    transport.connection = connection
+    waits = []
+    mouse = Mouse(transport, sleep=waits.append)
+    for raw in range(256):
+        transport.values[7, 0] = [99, raw]
+        percent = raw / 255 * 100
+        result = mouse.battery()
+        assert result == round(percent)
+        assert result == (raw * 100 + 127) // 255  # machillef/naga-control
+        assert result - int(percent) in (0, 1)
+        assert transport.sent[-1] == bytes.fromhex("00 1f 00 00 00 02 07 80") + bytes(80) + b"\x85\0"
+    for value in (0, 1):
+        transport.values[7, 4] = [99, value]
+        assert mouse.charging() is bool(value)
+        assert transport.sent[-1] == bytes.fromhex("00 1f 00 00 00 02 07 84") + bytes(80) + b"\x81\0"
+    assert waits == [delay] * 258
+
+
+def test_wireless_battery_waits_before_first_read(mouse):
+    t = mouse.transport
+    t.connection = "Wireless"
+    t.values[7, 0] = [0, 128]
+    mouse.battery()
+    previous = t.reply
+    t.values[7, 0] = [0, 255]
+    waits = []
+    current = t.receive
+    t.receive = lambda: previous if sum(waits) < 0.0999 else current()
+    assert Mouse(t, sleep=waits.append).battery() == 100
+    assert waits == [0.1]

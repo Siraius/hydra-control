@@ -140,11 +140,16 @@ class Mouse:
         them aren't compared.
         """
         request = build_report(cls, cmd, size, args)
+        first_wait = 0.03
+        if cls == 0x07 and cmd in (0x80, 0x84):
+            # The V3 Pro OpenRazer driver allows the receiver 99.9 ms to
+            # replace a previous report, even when the command is identical.
+            first_wait = 0.100 if self.transport.connection == "Wireless" else 0.031
         status = None
         for _attempt in range(attempts):
             self.transport.send(request)
             for _poll in range(12):
-                self._sleep(0.03)
+                self._sleep(first_wait if _poll == 0 else 0.03)
                 r = self.transport.receive()
                 if len(r) != REPORT_LEN or r[6:8] != request[6:8] or r[0] in (0, BUSY):
                     continue
