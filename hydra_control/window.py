@@ -651,6 +651,7 @@ class MainWindow(QMainWindow):
         self.battery.setToolTip(text)
         self.battery_icon.setToolTip(text)
         if self.tray:
+            self.tray.show_battery(self.state.battery, self.state.charging)
             self.tray.setToolTip(f"Hydra Control · {self.info.text()} · {self.battery.text()}\n{text}")
 
     def _show_battery(self, percent, charging):
@@ -700,6 +701,7 @@ class MainWindow(QMainWindow):
             self._set_connected(False)
             self.settings.show_state(None)
             if self.tray:
+                self.tray.show_battery(None, None)
                 self.tray.setToolTip("Hydra Control · Disconnected")
             self.welcome_title.setText("Your mouse isn't connected")
             self.welcome_text.setText(message)

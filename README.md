@@ -59,6 +59,9 @@ present. Charging is reported independently, so a full wired mouse can show “N
 Hydra Control watches for USB changes while open or in the tray. It checks battery on
 connection, on reopening the window and about once a minute while visible. With background
 DPI monitoring enabled, a successful DPI check also triggers a battery reading when due.
+The tray icon shows the last battery percentage and a charge bar. Green means charging,
+coral means 20% or less while not charging, and white is the normal state. The Hydra
+logo returns when the battery reading is unavailable or the mouse disconnects.
 Hover the battery or tray icon, or open **Settings**, for the time of the last successful
 reading. A dash means a battery check failed. After **Quit**, the next launch detects
 the current connection and reads the battery afresh.
