@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from . import actions, backup, library, macros, theme
 from .macro_page import MacroPage
-from .mouse import HYPERSHIFT, MouseError, parse_plate_event
+from .mouse import HYPERSHIFT, MouseAsleep, MouseError, parse_plate_event
 from .pages import ButtonsPage, LightingPage, PointerPage, ScrollPage
 from .settings import Settings
 from .stage import button_name
@@ -181,7 +181,10 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self, interval=5000)
         self.timer.timeout.connect(self._tick)
         self.background_dpi = True
-        self.battery_due = 0
+        self.battery_timer = QTimer(self, singleShot=True)
+        self.battery_timer.timeout.connect(self._battery_timeout)
+        self.battery_last = 0
+        self.mouse_asleep = False
         self.checking_battery = False
         self.devices = None
         self.rescan = QTimer(self, singleShot=True)
@@ -424,6 +427,7 @@ class MainWindow(QMainWindow):
             self.dpi_timer.start(1000)
         else:
             self.dpi_timer.stop()
+        self._schedule_battery()
 
     def _dpi_changed(self, old, new):
         if not old or not new or old.stages[old.active] == new.stages[new.active]:
@@ -545,28 +549,59 @@ class MainWindow(QMainWindow):
         if not self.connected or self.busy:
             return
         self._check_plate()
-        if time.monotonic() >= self.battery_due:
+
+    def _battery_delay(self):
+        seconds = 300 if self._out_of_sight() and not self.state.charging else 60
+        return round((self.battery_last + seconds - time.monotonic()) * 1000)
+
+    def _schedule_battery(self):
+        self.battery_timer.stop()
+        if self.connected and not self.quitting and not self.checking_battery:
+            self.battery_timer.start(max(0, self._battery_delay()))
+
+    def _battery_timeout(self):
+        if self.quitting or not self.connected:
+            return
+        # Wayland may stop exposing the window without sending a minimize event.
+        if self._battery_delay() > 0:
+            self._schedule_battery()
+        elif self.mouse_asleep and self.dpi_timer.isActive() and (
+                self.background_dpi or not self._out_of_sight()):
+            return  # The next successful DPI read will resume the schedule.
+        else:
             self._check_battery()
 
     def _check_battery(self):
-        if not self.connected or self.checking_battery or self.busy:
+        if self.quitting or not self.connected or self.checking_battery:
             return
+        if self.busy:
+            self.battery_timer.start(1000)
+            return
+        self.battery_timer.stop()
         self.checking_battery = True
+        asleep = self.mouse_asleep
 
         def read(m):
             try:
-                return m.battery(), m.optional(m.charging)
+                if asleep:
+                    # With DPI monitoring off, probe only at the scheduled interval.
+                    m.firmware(attempts=1)
+                return m.battery(attempts=1), m.optional(m.charging)
+            except MouseAsleep:
+                return MouseAsleep
             except MouseError:
                 return None
 
         def finished(result):
             self.checking_battery = False
-            if result is None:
-                self.battery_due = time.monotonic() + 10
+            if result is None or result is MouseAsleep:
+                self.mouse_asleep = result is MouseAsleep
+                self.battery_last = time.monotonic()
                 self.battery.setText("—")
                 self.battery_icon.show_level(None, False)
                 self.state.battery = self.state.charging = None
                 self._battery_tooltip()
+                self._schedule_battery()
             else:
                 self._show_battery(*result)
         self.worker.submit(read, finished)
@@ -584,14 +619,23 @@ class MainWindow(QMainWindow):
         def job(m):
             try:
                 return m.poll_dpi(cached) if background else m.current_dpi()
+            except MouseAsleep:
+                return MouseAsleep
             except MouseError:
                 return None
 
         def finished(dpi):
             self.reading_dpi = False
+            woke = self.mouse_asleep and dpi is not MouseAsleep
+            self.mouse_asleep = dpi is MouseAsleep
+            if self.mouse_asleep:
+                dpi = None
             self.dpi_timer.setInterval(10000 if dpi is None and self._out_of_sight() else 1000)
-            if background and dpi is not None and time.monotonic() >= self.battery_due:
-                self._check_battery()
+            if woke and self.connected:
+                if self.state.battery is None:
+                    self._check_battery()
+                else:
+                    self._schedule_battery()
             if dpi is None or not self.connected or dpi == self.state.dpi:
                 return
             old, self.state.dpi = self.state.dpi, dpi
@@ -655,12 +699,14 @@ class MainWindow(QMainWindow):
             self.tray.setToolTip(f"Hydra Control · {self.info.text()} · {self.battery.text()}\n{text}")
 
     def _show_battery(self, percent, charging):
-        self.battery_due = time.monotonic() + 60
+        self.battery_last = time.monotonic()
+        self.mouse_asleep = False
         self.state.battery_checked = time.strftime("%H:%M:%S")
         self.state.battery, self.state.charging = percent, charging
         self.battery_icon.show_level(percent, charging)
         self.battery.setText(f"{percent}%" + (" charging" if charging else ""))
         self._battery_tooltip()
+        self._schedule_battery()
 
     def _show(self, s):
         if self.connected:
@@ -956,6 +1002,7 @@ class MainWindow(QMainWindow):
         self.dpi_timer.stop()
         self.quitting = True
         self.rescan.stop()
+        self.battery_timer.stop()
         self.popup.close()
         self.watcher.stop()
         self.worker.stop()

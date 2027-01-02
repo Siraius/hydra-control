@@ -56,9 +56,20 @@ to pause DPI checks too while hidden or minimized for this session.
 means it answered through the receiver. Hydra Control tries the cable first when both are
 present. Charging is reported independently, so a full wired mouse can show “Not charging”.
 
-Hydra Control watches for USB changes while open or in the tray. It checks battery on
-connection, on reopening the window and about once a minute while visible. With background
-DPI monitoring enabled, a successful DPI check also triggers a battery reading when due.
+Hydra Control watches for USB changes while open or in the tray. The battery schedule
+works independently of **Monitor DPI in background**.
+
+| State | Battery check |
+|---|---|
+| Window open or mouse charging | Every minute |
+| In the tray or minimized, on battery | Every five minutes |
+| Mouse asleep | Pause battery reads until the mouse responds |
+| USB connection changes or window reopens | Immediately |
+| Fully quit | No checks until next launch |
+
+When background DPI monitoring is off, the app checks a sleeping mouse for a response
+at the next scheduled interval. It reads the battery only after the mouse responds.
+
 The tray icon shows the last battery percentage and a charge bar. Green means charging,
 coral means 20% or less while not charging, and white is the normal state. The Hydra
 logo returns when the battery reading is unavailable or the mouse disconnects.

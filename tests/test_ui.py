@@ -425,8 +425,8 @@ def test_battery_status_when_visible_and_in_tray(window):
     w.settings_button.click()
     t.values[7, 0] = [0, 128]
     t.values[7, 4] = [0, 1]
-    w.battery_due = 0
-    w._tick()
+    w.battery_last -= 61
+    w._battery_timeout()
     wait(lambda: not w.checking_battery)
     assert w.battery.text() == "50% charging"
     assert w.settings.rows["Battery"][1].text() == "50% · Charging"
@@ -443,7 +443,6 @@ def test_battery_status_when_visible_and_in_tray(window):
     t.asleep = False
     t.values[7, 0] = [0, 51]
     t.values[7, 4] = [0, 0]
-    w.battery_due = 0
     w._check_dpi()
     wait(lambda: not w.reading_dpi and not w.checking_battery)
     assert w.state.battery == 20 and w.state.charging is False
@@ -520,3 +519,72 @@ def test_usb_swaps_visible_hidden_and_quit(tmp_path, monkeypatch):
         assert w.state.connection == "Cable"
     finally:
         w.close()
+
+
+@pytest.mark.parametrize("monitor", [False, True])
+def test_battery_schedule(window, monitor):
+    w, t = window, window.transport
+    wait(lambda: not w._out_of_sight())
+    assert 58000 <= w._battery_delay() <= 60000
+    w.set_background_dpi(monitor)
+    w.hide()
+    assert w.battery_timer.isActive() and w.dpi_timer.isActive() == monitor
+    assert 298000 <= w.battery_timer.interval() <= 300000
+    t.sent.clear()
+    w.battery_last -= 61
+    w._battery_timeout()
+    assert not w.checking_battery and not t.sent
+    t.values[7, 4] = [0, 1]
+    w.battery_last -= 240
+    w._battery_timeout()
+    wait(lambda: not w.checking_battery)
+    assert w.state.charging and 58000 <= w.battery_timer.interval() <= 60000
+    t.values[7, 4] = [0, 0]
+    w.battery_last -= 61
+    w._battery_timeout()
+    wait(lambda: not w.checking_battery)
+    assert not w.state.charging and 298000 <= w.battery_timer.interval() <= 300000
+    t.values[7, 0] = [0, 255]
+    w.show()
+    wait(lambda: w.state.battery == 100)
+    assert 58000 <= w.battery_timer.interval() <= 60000
+    w.close()
+    assert not w.battery_timer.isActive()
+
+
+def test_no_battery_reads_during_sleep(window):
+    w, t = window, window.transport
+    w.hide()
+    t.asleep = True
+    w._check_dpi()
+    wait(lambda: not w.reading_dpi)
+    t.sent.clear()
+    w.battery_last -= 301
+    w.battery_timer.stop()
+    w._battery_timeout()
+    assert not w.checking_battery and not t.sent
+    t.asleep = False
+    t.values[7, 0] = [0, 102]
+    w._check_dpi()
+    wait(lambda: w.state.battery == 40)
+    assert w.battery_timer.isActive()
+
+
+def test_sleep_and_wake_without_dpi_monitor(window):
+    w, t = window, window.transport
+    w.set_background_dpi(False)
+    w.hide()
+    t.asleep = True
+    w._check_battery()
+    wait(lambda: not w.checking_battery)
+    assert w.mouse_asleep and w.state.battery is None
+    t.sent.clear()
+    w.battery_last -= 301
+    w._battery_timeout()
+    wait(lambda: not w.checking_battery)
+    assert [tuple(report[6:8]) for report in t.sent] == [(0, 0x81)]
+    t.asleep = False
+    w.battery_last -= 301
+    w._battery_timeout()
+    wait(lambda: not w.checking_battery)
+    assert w.state.battery == 78 and not w.mouse_asleep and not w.dpi_timer.isActive()

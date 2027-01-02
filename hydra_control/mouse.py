@@ -158,12 +158,12 @@ class Mouse:
         raise MouseAsleep("The mouse isn't answering. Move it to wake it, then refresh.")
 
     # Device information
-    def firmware(self):
-        a = self.query(0x00, 0x81, 2)
+    def firmware(self, *, attempts=3):
+        a = self.query(0x00, 0x81, 2, attempts=attempts)
         return f"{a[0]}.{a[1]:02d}"
 
-    def battery(self):
-        return round(self.query(0x07, 0x80, 2)[1] * 100 / 255)
+    def battery(self, *, attempts=3):
+        return round(self.query(0x07, 0x80, 2, attempts=attempts)[1] * 100 / 255)
 
     def charging(self):
         return self.query(0x07, 0x84, 2)[1] == 1
