@@ -44,22 +44,32 @@ def main():
     if args.status:
         return print_status(open_mouse)
     try:
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QSystemTrayIcon
     except ImportError:
         print("Qt for Python is missing. Install it with: sudo pacman -S pyside6", file=sys.stderr)
         return 1
-    from . import theme
+    from . import theme, tray
     from .library import Library
     from .updater import Updater, source_folder
     from .window import MainWindow
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Hydra Control")
     app.setDesktopFileName("hydra-control")
+    if not args.demo and tray.show_running():
+        return 0  # it's already open or in the tray
     theme.apply(app)
     path = None if args.demo else backup.default_path()
     window = MainWindow(open_mouse, path, Library(path and path.with_name("library.json")))
     if not args.demo and (folder := source_folder()):
         window.use_updater(Updater(folder, path.with_name("update.log"), window))
+    if not args.demo:
+        window.server = tray.listen(window)
+    if QSystemTrayIcon.isSystemTrayAvailable():
+        window.tray = tray.create(window)
+        window.tray.show()
+        app.setQuitOnLastWindowClosed(False)
+        # Logging out must not be held up by the window hiding instead of closing.
+        app.commitDataRequest.connect(lambda _: setattr(window, "quitting", True))
     window.show()
     return app.exec()
 

@@ -6,7 +6,7 @@ import sys
 from PySide6.QtCore import QObject, QProcess, QSocketNotifier, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
+    QApplication, QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import actions, backup, library, macros, theme
@@ -110,6 +110,8 @@ class MainWindow(QMainWindow):
         self.connected = False
         self.busy = False
         self._restore_shown = []
+        self.tray = self.server = None
+        self.quitting = False
         self.setWindowTitle("Hydra Control")
         self.setMinimumSize(1100, 700)
         self.resize(1240, 780)
@@ -291,8 +293,30 @@ class MainWindow(QMainWindow):
 
     def _restart(self):
         if self.macros.may_leave():
-            self.close()  # lets go of the mouse first
+            self._shut_down()  # lets go of the mouse first
             QProcess.startDetached(sys.executable, ["-P", "-m", "hydra_control", *sys.argv[1:]])
+
+    # Tray
+    def reveal(self):
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def quit(self):
+        if self.macros.apply.isEnabled():
+            self.reveal()  # so the question about unsaved changes has its window
+        if self.macros.may_leave():
+            self._shut_down()
+
+    def _shut_down(self):
+        self.quitting = True
+        if self.server:
+            self.server.close()  # or a restarted copy would find this one and leave
+        self.close()
+        if self.tray:
+            self.tray.hide()
+            QApplication.quit()
 
     # Talking to the mouse
     def _submit(self, job, callback):
@@ -649,6 +673,10 @@ class MainWindow(QMainWindow):
             self._write_buttons(changes, "Original mappings restored")
 
     def closeEvent(self, e):
+        if self.tray and self.tray.isVisible() and not self.quitting:
+            e.ignore()
+            self.hide()  # stays in the tray until Quit
+            return
         self.timer.stop()
         self.watcher.stop()
         self.worker.stop()

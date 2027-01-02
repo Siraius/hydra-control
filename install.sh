@@ -31,7 +31,7 @@ rm -rf "$new"
 mkdir -p "$new/hydra_control"
 install -m644 hydra_control/*.py hydra_control/*.svg "$new/hydra_control/"
 if ! QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$new" /usr/bin/python3 -P -c \
-    'import hydra_control.window, hydra_control.demo as d, hydra_control.mouse as m; m.Mouse(d.DemoTransport()).firmware()'; then
+    'import hydra_control.window, hydra_control.tray, hydra_control.demo as d, hydra_control.mouse as m; m.Mouse(d.DemoTransport()).firmware()'; then
     rm -rf "$new"
     echo "The new version doesn't start (see above), so nothing was changed." >&2
     exit 1
@@ -80,6 +80,8 @@ install -Dm644 hydra_control/hydra-control.svg \
 # -P: run the installed copy even when started from inside the project folder.
 printf '#!/bin/sh\nPYTHONPATH="%s" exec /usr/bin/python3 -P -m hydra_control "$@"\n' "$app" > "$bin/hydra-control"
 chmod 755 "$bin/hydra-control"
-sed "s|^Exec=.*|Exec=\"$bin/hydra-control\"|" packaging/hydra-control.desktop \
+# The icon by its full path, so a stale icon cache can't leave it blank.
+sed -e "s|^Exec=.*|Exec=\"$bin/hydra-control\"|" \
+    -e "s|^Icon=.*|Icon=$app/hydra_control/hydra-control.svg|" packaging/hydra-control.desktop \
     > "$HOME/.local/share/applications/hydra-control.desktop"
 echo "Installed. Open Hydra Control from your app menu, or run: $bin/hydra-control"

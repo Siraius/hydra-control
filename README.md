@@ -27,6 +27,11 @@ It talks to the mouse directly, so it needs no OpenRazer driver and no backgroun
 
 ![The Macros page, with the steps of a macro](docs/macros.png)
 
+## Tray
+
+Closing the window leaves Hydra Control in the system tray. Click the icon to open it again,
+or right-click it and choose **Quit** to exit. It has no separate background service.
+
 ## Install
 
 On CachyOS or another Arch-based system, paste this into a terminal:
