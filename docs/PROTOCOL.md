@@ -22,6 +22,10 @@ Reads use the write command plus 0x80. All commands use transaction id 0x1F.
   06/08 create, 06/09 write, 06/89 read, 06/03 delete. Steps: `01`/`02 <usage>` key down/up,
   `08 <mask>` mouse buttons, `11 <ms>` and `12 <ms u16>` waits.
 
+Top button ids: 0B and 0C are the DPI buttons left of the left click, and 80 is the second
+button below the wheel (aplikali/neuron pull requests 17 and 20). 6A is the scroll mode button
+(OpenSnek pull request 135, which also lists 80).
+
 The macro, media and Hypershift formats have not been confirmed on a V3 Pro yet. Macros and
 mappings are read back after writing, and a button is only changed once its macro reads back
 correctly. Button 39 ships as `0C 01 01`, hold for

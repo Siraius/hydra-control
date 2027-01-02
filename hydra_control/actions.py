@@ -7,6 +7,8 @@ MEDIA_KEYS = {"Play / pause": 0xCD, "Stop": 0xB7, "Previous track": 0xB6, "Next 
               "Volume down": 0xEA, "Volume up": 0xE9, "Mute": 0xE2, "Calculator": 0x192,
               "Brightness down": 0x70, "Brightness up": 0x6F, "Browser back": 0x224,
               "Browser forward": 0x225, "Browser home": 0x223, "Browser refresh": 0x227}
+DPI_STEPS = {"DPI up": bytes([0x06, 1, 1, 0, 0, 0, 0]),
+             "DPI down": bytes([0x06, 1, 2, 0, 0, 0, 0])}
 macro_names = {}  # macro id -> name, kept current by the library
 MODIFIERS = {"Ctrl": 0x01, "Shift": 0x02, "Alt": 0x04, "Super": 0x08}
 MOUSE_BUTTONS = {"Left click": 1, "Right click": 2, "Middle click": 3, "Back": 4,
@@ -79,7 +81,9 @@ def factory(button_id):
         return bytes([KEYBOARD, 1, 0, usage, 0, 0, 0])
     if 0x50 <= button_id <= 0x55:
         return bytes([KEYBOARD, 1, 0, 0x1E + button_id - 0x50, 0, 0, 0])
-    return {0x03: bytes([MOUSE, 1, 3, 0, 0, 0, 0]),
+    return {0x0B: DPI_STEPS["DPI up"],
+            0x0C: DPI_STEPS["DPI down"],
+            0x03: bytes([MOUSE, 1, 3, 0, 0, 0, 0]),
             0x04: bytes([MOUSE, 1, 4, 0, 0, 0, 0]),
             0x05: bytes([MOUSE, 1, 5, 0, 0, 0, 0]),
             0x34: bytes([0x0E, 1, 0x68, 0, 0x14, 0, 0]),
@@ -111,9 +115,13 @@ def describe(action):
             if value == action[2]:
                 return name
     if action[0] == 0:
-        return "Off"
+        # Off is all zeros. A length of 1 is how a button the mouse handles itself can read.
+        return "Built-in function" if action[1] else "Off"
     if is_hypershift(action):
         return "Hypershift"
+    for name, value in DPI_STEPS.items():
+        if same(action, value):
+            return name
     if action[0] == MEDIA:
         for name, value in MEDIA_KEYS.items():
             if value == action[2] << 8 | action[3]:

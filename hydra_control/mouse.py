@@ -19,7 +19,8 @@ PLATE_12 = {f"Button {i + 1}": 0x40 + i for i in range(12)}
 PLATE_6 = {f"Button {i + 1}": 0x50 + i for i in range(6)}
 PLATE_2 = {"Front": 0x05, "Rear": 0x04}
 TOP = {"Wheel click": 0x03, "Wheel tilt left": 0x34, "Wheel tilt right": 0x35,
-       "Top front": 0x0B, "Top rear": 0x0C, "Ring finger": 0x39}
+       "DPI up": 0x0B, "DPI down": 0x0C, "Scroll mode": 0x6A, "Rear wheel button": 0x80,
+       "Ring finger": 0x39}
 ALL_BUTTONS = [*PLATE_12.values(), *PLATE_6.values(), *PLATE_2.values(), *TOP.values()]
 # A mapping's key is the button id, plus this for what it does while Hypershift is held.
 HYPERSHIFT = 0x100
@@ -184,6 +185,19 @@ class Mouse:
             ids.append(s[0])
             stages.append((s[1] << 8 | s[2], s[3] << 8 | s[4]))
         return Dpi(stages, ids.index(active_id) if active_id in ids else 0)
+
+    def current_dpi(self):
+        """The stages, with the one in use going by the DPI the sensor is set to right now.
+
+        The mouse's own buttons change that without the app being involved.
+        """
+        dpi = self.dpi()
+        a = self.optional(lambda: self.query(0x04, 0x85, 7, [LIVE]))
+        if a is not None:
+            now = (a[1] << 8 | a[2], a[3] << 8 | a[4])
+            if now in dpi.stages and dpi.stages[dpi.active] != now:
+                dpi.active = dpi.stages.index(now)
+        return dpi
 
     def set_dpi(self, dpi):
         if not 1 <= len(dpi.stages) <= MAX_STAGES or not 0 <= dpi.active < len(dpi.stages):
@@ -379,6 +393,6 @@ class Mouse:
     def read_state(self):
         o = self.optional
         return State(self.transport.connection, self.firmware(), self.battery(),
-                     bool(o(self.charging)), o(self.plate), o(self.dpi), o(self.poll_rate),
+                     bool(o(self.charging)), o(self.plate), o(self.current_dpi), o(self.poll_rate),
                      o(self.sleep_minutes), o(self.scroll), o(self.lights), self.buttons(),
                      o(self.macro_memory))

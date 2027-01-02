@@ -547,6 +547,17 @@ class PointerPage(QWidget):
         self.active = dpi.active if dpi else 0
         self._sync()
 
+    def follow_dpi(self, dpi):
+        """Take in what the mouse reports now, without losing edits that aren't saved."""
+        if not self.apply.isEnabled():
+            self.show_dpi(dpi)
+            return
+        picked = self.active != self.saved.active  # a stage chosen here but not saved
+        self.saved = dpi
+        if not picked:
+            self.active = min(dpi.active, len(self.stages) - 1)
+        self._sync()
+
     def show_poll(self, hz):
         self.poll.set_value(hz)
 

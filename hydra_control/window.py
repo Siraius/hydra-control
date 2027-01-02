@@ -172,6 +172,11 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._tick)
         self.timer.start()
         self.ticks = 0
+        # Often enough that a press of a DPI button shows up straight away.
+        self.reading_dpi = False
+        self.dpi_timer = QTimer(self, interval=1000)
+        self.dpi_timer.timeout.connect(self._check_dpi)
+        self.dpi_timer.start()
         self.refresh()
         if self.library.problem:
             self._notify(self.library.problem, error=True)
@@ -365,6 +370,30 @@ class MainWindow(QMainWindow):
         if self.ticks % 12 == 0:
             self._submit(lambda m: (m.battery(), m.charging()), lambda r: self._show_battery(*r))
 
+    def _check_dpi(self):
+        """Says nothing if the mouse is asleep."""
+        if self.busy or self.reading_dpi or not self.connected or self._out_of_sight():
+            return
+        self.reading_dpi = True
+
+        def job(m):
+            try:
+                return m.current_dpi()
+            except MouseError:
+                return None
+
+        def finished(dpi):
+            self.reading_dpi = False
+            if dpi is None or not self.connected or dpi == self.state.dpi:
+                return
+            old, self.state.dpi = self.state.dpi, dpi
+            self.pointer.follow_dpi(dpi)
+            self._show_profile()
+            now = dpi.stages[dpi.active][0]
+            if old and old.stages[old.active][0] != now:
+                self._notify(f"DPI {now:,}")
+        self.worker.submit(job, finished)
+
     def _check_plate(self):
         """Backup for a missed swap announcement; says nothing if the mouse is asleep."""
         seen = self.plate_events
@@ -427,6 +456,7 @@ class MainWindow(QMainWindow):
                                lambda: self.pointer.show_sleep(sleep)]
 
     def _failed(self, message, lost):
+        self.reading_dpi = False
         if lost or not self.connected:
             self.watcher.stop()
             self._set_connected(False)
@@ -678,6 +708,7 @@ class MainWindow(QMainWindow):
             self.hide()  # stays in the tray until Quit
             return
         self.timer.stop()
+        self.dpi_timer.stop()
         self.watcher.stop()
         self.worker.stop()
         super().closeEvent(e)

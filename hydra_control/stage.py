@@ -65,10 +65,15 @@ _TOP = {
     0x34: (_rounded(TX + 87, TY + 62, 9, 44, 4), "Wheel tilt left", 40),
     0x03: (_rounded(TX + 98, TY + 46, 20, 76, 8), "Wheel click", 96),
     0x35: (_rounded(TX + 120, TY + 62, 9, 44, 4), "Wheel tilt right", 152),
-    0x0B: (_rounded(TX + 97, TY + 142, 22, 26, 6), "Top front", 208),
-    0x0C: (_rounded(TX + 97, TY + 174, 22, 26, 6), "Top rear", 264),
+    0x6A: (_rounded(TX + 97, TY + 142, 22, 26, 6), "Scroll mode", 208),
+    0x80: (_rounded(TX + 97, TY + 174, 22, 26, 6), "Rear wheel button", 264),
     0x39: (_rounded(TX + 208, TY + 150, 11, 76, 5), "Ring finger", 320),
 }
+# The DPI buttons sit left of the left click, so their labels go on that side.
+_DPI = {0x0B: (_rounded(TX + 20, TY + 46, 11, 36, 4), "DPI up", 30),
+        0x0C: (_rounded(TX + 20, TY + 88, 11, 36, 4), "DPI down", 82)}
+_DPI_LABEL_X = 246
+_PARTS = {**_TOP, **_DPI}
 _LOGO_BAR = _rounded(TX + 82, TY + 311, 52, 5, 2.5)
 _LABEL_X, _LABEL_W, _LABEL_H = 752, 146, 48
 
@@ -79,7 +84,7 @@ def button_name(bid):
     if 0x50 <= bid <= 0x55:
         return f"Side button {bid - 0x4F}"
     return {0x05: "Front side button", 0x04: "Rear side button",
-            0x39: "Ring finger button"}.get(bid) or _TOP[bid][1]
+            0x39: "Ring finger button"}.get(bid) or _PARTS[bid][1]
 
 
 class Stage(QWidget):
@@ -116,11 +121,13 @@ class Stage(QWidget):
             self.targets = {bid: [shape] for bid, shape in self.keys.items()}
             for bid, (part, _name, y) in _TOP.items():
                 self.targets[bid] = [self._label_rect(y)] + ([part] if part else [])
+            for bid, (part, _name, y) in _DPI.items():
+                self.targets[bid] = [self._label_rect(y, _DPI_LABEL_X), part]
         self.update()
 
     @staticmethod
-    def _label_rect(y):
-        return _rounded(_LABEL_X, y - _LABEL_H / 2, _LABEL_W, _LABEL_H, 9)
+    def _label_rect(y, x=_LABEL_X):
+        return _rounded(x, y - _LABEL_H / 2, _LABEL_W, _LABEL_H, 9)
 
     def set_plate(self, plate):
         self.plate = plate
@@ -361,8 +368,8 @@ class Stage(QWidget):
             self._key(p, part, not self.lighting and self.current == bid,
                       not self.lighting and self.hover == bid,
                       not self.lighting or not self._lit(WHEEL))
-        for bid in (0x0B, 0x0C):
-            self._key(p, _TOP[bid][0], not self.lighting and self.current == bid,
+        for bid in (0x6A, 0x80, 0x0B, 0x0C):
+            self._key(p, _PARTS[bid][0], not self.lighting and self.current == bid,
                       not self.lighting and self.hover == bid)
         # Logo light bar
         if not self.lighting or not self._lit(LOGO):
@@ -385,6 +392,16 @@ class Stage(QWidget):
                 if bid == 0x39:  # over the other lines, which pass beneath it
                     self._key(p, part, self.current == bid, self.hover == bid)
             self._label(p, bid, y, name, self.buttons.get(bid))
+        for bid, (part, name, y) in _DPI.items():
+            r = part.boundingRect()
+            on = bid in (self.current, self.hover)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(theme.ACCENT if on else theme.FAINT), 1.5 if on else 1))
+            line = QPainterPath(QPointF(r.left(), r.center().y()))
+            line.lineTo(_DPI_LABEL_X + _LABEL_W + 16, y)
+            line.lineTo(_DPI_LABEL_X + _LABEL_W, y)
+            p.drawPath(line)
+            self._label(p, bid, y, name, self.buttons.get(bid), _DPI_LABEL_X)
 
     def _leader(self, p, target, start, y):
         on = target in (self.current, self.hover)
@@ -397,9 +414,9 @@ class Stage(QWidget):
         line.lineTo(_LABEL_X, y)
         p.drawPath(line)
 
-    def _label(self, p, target, y, name, action):
-        r = QRectF(_LABEL_X, y - _LABEL_H / 2, _LABEL_W, _LABEL_H)
-        self._key(p, self._label_rect(y), target == self.current, target == self.hover)
+    def _label(self, p, target, y, name, action, x=_LABEL_X):
+        r = QRectF(x, y - _LABEL_H / 2, _LABEL_W, _LABEL_H)
+        self._key(p, self._label_rect(y, x), target == self.current, target == self.hover)
         if self.lighting:
             p.setPen(QColor(theme.TEXT))
             p.setFont(theme.font(13, QFont.DemiBold))

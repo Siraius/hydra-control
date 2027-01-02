@@ -35,6 +35,9 @@ def snapshot(state):
 def matches(profile, state):
     """The active DPI stage doesn't count: the mouse's own DPI button changes it."""
     def plain(s):
+        # A profile saved before the app knew a button says nothing about it.
+        buttons = {k: a for k, a in s["buttons"].items() if k in profile["buttons"]}
+        s = {**s, "buttons": buttons}
         return {**s, "dpi": s["dpi"]["stages"]} if "dpi" in s else s
     return plain(profile) == plain(snapshot(state))
 

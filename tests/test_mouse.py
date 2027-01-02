@@ -145,3 +145,11 @@ def test_find_nodes(tmp_path):
     assert find_event_node("Wireless", tmp_path / "class") is None
     assert [(p.name, c) for p, c in find_nodes(tmp_path / "class")] == [
         ("hidraw4", "Cable"), ("hidraw3", "Cable"), ("hidraw1", "Wireless"), ("hidraw0", "Wireless")]
+
+
+def test_dpi_buttons_are_named():
+    # As read from a real V3 Pro.
+    for button_id, raw, name in ((0x0B, "06010100000000", "DPI up"),
+                                 (0x0C, "06010200000000", "DPI down")):
+        action = bytes.fromhex(raw)
+        assert actions.describe(action) == name and actions.factory(button_id) == action

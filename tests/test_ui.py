@@ -268,6 +268,7 @@ def test_lighting_preview_only_redraws_the_glow(window, monkeypatch):
 
 def test_mouse_is_left_alone_while_minimized(window):
     w, t = window, window.transport
+    w.dpi_timer.stop()  # only the regular tick is counted here
 
     def tick():
         t.sent.clear()
@@ -283,3 +284,33 @@ def test_mouse_is_left_alone_while_minimized(window):
     w.showNormal()
     wait(lambda: not w._out_of_sight())
     assert tick() == 1 and w.buttons.attached == 6
+
+
+def press_dpi_button(transport, dpi):
+    """The mouse changes its live DPI by itself."""
+    transport.values[0x04, 0x05] = [0, dpi >> 8, dpi & 255, dpi >> 8, dpi & 255, 0, 0]
+
+
+def test_dpi_button_is_followed(window):
+    w, page = window, window.pointer
+    w.dpi_timer.stop()
+    press_dpi_button(w.transport, 3200)
+    w._check_dpi()
+    wait(lambda: not w.reading_dpi)
+    assert page.active == 3 == w.state.dpi.active and not page.apply.isEnabled()
+    assert w.toast.text() == "DPI 3,200"
+
+
+def test_dpi_button_keeps_unsaved_edit(window):
+    w, page = window, window.pointer
+    w.dpi_timer.stop()
+    page.cells[0][2].setValue(500)
+    press_dpi_button(w.transport, 6400)
+    w._check_dpi()
+    wait(lambda: not w.reading_dpi)
+    assert page.stages[0] == (500, 500) and page.active == 4 and page.apply.isEnabled()
+
+
+def test_dpi_check_runs_by_itself(window):
+    press_dpi_button(window.transport, 400)
+    wait(lambda: window.pointer.active == 0)
