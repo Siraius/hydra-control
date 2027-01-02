@@ -83,7 +83,19 @@ it automatically. Close Settings and choose **Restart to update** when prompted.
 ## Tray
 
 Closing the window leaves Hydra Control in the system tray. Click the icon to open it again,
-or right-click it and choose **Quit** to exit. It has no separate background service.
+or right-click it and choose **Quit** to exit. One process handles the tray and editor.
+After pending mouse commands finish, closing releases the editor and its illustrations.
+If you have unsaved edits, the editor stays in memory so you can resume. Minimizing
+also keeps the editor loaded.
+
+To start directly in the tray without creating the editor, run
+
+```bash
+~/.local/bin/hydra-control --tray
+```
+
+If the desktop has no tray, Hydra opens its window so you can still reach the controls.
+Launching Hydra again opens the existing instance.
 
 A brief popup shows the active DPI when you change it in the app or with the mouse buttons.
 On KDE Plasma Wayland, Hydra Control asks Plasma to display a mouse icon and the DPI
@@ -195,7 +207,7 @@ Settings saved on the mouse work without the app open. Hydra Control keeps its o
 in `~/.local/share/hydra-control/`.
 
 ```text
-app/            Current application and update code
+app/hydra-control   Executable Python ZipApp with embedded updater
 previous/       One rollback copy, when available
 config/         Profiles, macros and update preferences
 backups/        Original mouse settings and button mappings
@@ -204,7 +216,13 @@ update.sh       Manual updates and rollback
 uninstall.sh    Remove the app while preserving config and backups
 ```
 
+The executable bundles Hydra's modules and icons and uses the system Python and Qt.
+Qt reads four SVG images from a private temporary directory during the session.
 The launcher, desktop entry, icon and udev rule stay in their standard Linux locations.
+When upgrading a script-based installation, a temporary package lets the running
+updater verify and restart the new version. The first normal launch removes that
+package. The previous version keeps its original layout for rollback until the
+next upgrade replaces it.
 Upgrading from 0.7 moves known files from `$XDG_CONFIG_HOME/hydra-control` (normally
 `~/.config/hydra-control`) and retires the older sibling rollback directory. Restart to
 finish migration after an automatic update. Unknown files stay in place. If two files
@@ -234,6 +252,11 @@ The app is Python and PySide6, with no other dependencies. Run it from the proje
 ```bash
 python3 -m hydra_control --demo
 ```
+
+Build a standalone application file for local testing with
+`python3 release.py --pack /tmp/hydra-control` using an unused target path.
+Run `/tmp/hydra-control --demo` to exercise the packaged interface. The GitHub
+release ZIP keeps the existing installer format so older updaters can verify it.
 
 Run the tests, which need `pytest` and use the simulated mouse:
 

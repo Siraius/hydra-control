@@ -1,5 +1,7 @@
 """Colors and the application-wide style: deep water, with one coral accent."""
 from pathlib import Path
+import tempfile
+from zipimport import zipimporter
 
 from PySide6.QtGui import QColor, QFont, QIcon, QPalette
 
@@ -10,8 +12,19 @@ GOOD, WARN = "#7CCBA2", "#F2C14E"
 
 
 
+# Qt's stylesheet image loader needs filesystem URLs. Only the small SVGs
+# are materialized, in a private temporary directory for this process.
+_assets = tempfile.TemporaryDirectory(prefix="hydra-icons-") if isinstance(__loader__, zipimporter) else None
+
+
 def _asset(name):
-    return Path(__file__).with_name(name).as_posix()
+    source = Path(__file__).with_name(name)
+    if _assets is None:
+        return source.as_posix()
+    target = Path(_assets.name) / name
+    if not target.exists():
+        target.write_bytes(__loader__.get_data(str(source)))
+    return target.as_posix()
 
 
 ICON = _asset("hydra-control.svg")

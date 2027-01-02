@@ -1,6 +1,7 @@
 """Runs the project's update script in the background and reports what came of it."""
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -15,8 +16,17 @@ _MESSAGES = {
 }
 
 
-def update_folder(installed=Path(__file__).parents[1]):
-    """Only installed copies have a version marker and bundled update tools."""
+def update_folder(installed=None):
+    """Locate the stable update script for a ZipApp or a legacy install."""
+    if installed is None:
+        if hasattr(__loader__, "archive"):
+            installed = Path(sys.argv[0]).absolute()
+        else:
+            installed = Path(__file__).parents[1]
+    if installed.name == "hydra-control" and installed.is_file():
+        folder = installed.parent.parent
+        if installed.parent.name == "app" and (folder / "update.sh").is_file():
+            return folder
     if all((installed / name).is_file() for name in ("version", "release.py")):
         if (installed.parent / "update.sh").is_file() and installed.name == "app":
             return installed.parent

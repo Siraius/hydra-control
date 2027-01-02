@@ -326,9 +326,8 @@ class AutomaticProfiles(QObject):
         if w.busy or self.switching or w.reading_dpi or w.checking_battery:
             self.schedule()
             return
-        if (QApplication.activeModalWidget() or w.profile.menu().isVisible()
-                or w.buttons.save.isEnabled() or w.pointer.apply.isEnabled()
-                or w.lighting.save.isEnabled() or w.macros.apply.isEnabled()):
+        if (QApplication.activeModalWidget() or w.has_drafts()
+                or (w.profile is not None and w.profile.menu().isVisible())):
             self.timer.start(3000)
             return
         if not checked and w.state.dpi:
@@ -352,7 +351,7 @@ class AutomaticProfiles(QObject):
                     return
                 if dpi and dpi != w.state.dpi and not w.busy:
                     w.state.dpi = dpi
-                    w.pointer.follow_dpi(dpi)
+                    w.follow_dpi(dpi)
                 self.evaluate(checked=True)
 
             w.worker.submit(read, sampled)
@@ -364,8 +363,7 @@ class AutomaticProfiles(QObject):
                 return
         self.last = target
         self.switching = True
-        w.pages.setEnabled(False)
-        w.profile.setEnabled(False)
+        w.set_switching(True)
         if target:
             w._use_profile(target, automatic=True)
         else:
@@ -374,8 +372,7 @@ class AutomaticProfiles(QObject):
     def finish(self, problem=""):
         self.switching = False
         self.problem = problem
-        self.window.pages.setEnabled(True)
-        self.window.profile.setEnabled(True)
+        self.window.set_switching(False)
         if not problem:
             self.schedule()
 

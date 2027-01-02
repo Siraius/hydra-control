@@ -42,6 +42,7 @@ def main():
         os.environ["PYTHONPATH"] = str(storage.ROOT / "app")
         os.execv(sys.executable, [sys.executable, "-P", "-m", "hydra_control", *sys.argv[1:]])
     p = argparse.ArgumentParser(prog="hydra-control", description="Settings for the Razer Naga V3 Pro")
+    p.add_argument("--tray", action="store_true", help="start in the tray when available")
     p.add_argument("--demo", action="store_true", help="use a simulated mouse")
     p.add_argument("--status", action="store_true",
                    help="print the current settings and exit; changes nothing")
@@ -68,20 +69,23 @@ def main():
         storage.finish_upgrade()
     theme.apply(app)
     path = None if args.demo else backup.default_path()
+    has_tray = QSystemTrayIcon.isSystemTrayAvailable()
+    hidden = args.tray and has_tray
     window = MainWindow(open_mouse, path, Library(path and storage.CONFIG / "library.json"),
-                        watch_devices=not args.demo)
+                        watch_devices=not args.demo, start_hidden=hidden)
     if not args.demo and (folder := update_folder()):
         window.use_updater(Updater(folder, storage.LOGS / "update.log", window))
     if not args.demo:
         window.server = tray.listen(window)
         window.auto.sync()
-    if QSystemTrayIcon.isSystemTrayAvailable():
+    if has_tray:
         window.tray = tray.create(window)
         window.tray.show()
         app.setQuitOnLastWindowClosed(False)
         # Logging out must not be held up by the window hiding instead of closing.
         app.commitDataRequest.connect(lambda _: setattr(window, "quitting", True))
-    window.show()
+    if not hidden:
+        window.show()
     return app.exec()
 
 

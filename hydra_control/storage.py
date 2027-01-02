@@ -49,4 +49,19 @@ def finish_upgrade():
     link = ROOT / "hydra_control"
     if link.is_symlink() and link.readlink() == Path("app/hydra_control"):
         link.unlink()
+    app = ROOT / "app"
+    marker = app / ".upgrade-bridge"
+    if marker.is_file() and (app / "hydra-control").is_file():
+        bridge = app / "hydra_control"
+        if not bridge.is_symlink():
+            for filename in ("__init__.py", "__main__.py"):
+                (bridge / filename).unlink(missing_ok=True)
+            for cache in (bridge / "__pycache__").glob("__*.pyc"):
+                cache.unlink(missing_ok=True)
+            for directory in (bridge / "__pycache__", bridge):
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
+            marker.unlink(missing_ok=True)
     migrate()

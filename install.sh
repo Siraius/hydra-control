@@ -38,11 +38,9 @@ fi
 mkdir -p "$root"
 new=$(mktemp -d "$app.new.XXXXXXXX")
 trap 'rm -rf "$new"' EXIT
-mkdir "$new/hydra_control"
-install -m644 hydra_control/*.py hydra_control/*.svg "$new/hydra_control/"
-install -m644 release.py "$new/"
-PYTHONPATH="$new" /usr/bin/python3 -P -m hydra_control --version > "$new/version"
-if ! QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$new" /usr/bin/python3 -P -c '
+/usr/bin/python3 -I release.py --pack "$new/hydra-control"
+/usr/bin/python3 -I "$new/hydra-control" --version
+if ! QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$new/hydra-control" /usr/bin/python3 -P -c '
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 from hydra_control import theme, tray
@@ -87,7 +85,7 @@ if [[ -e /etc/udev/rules.d/70-naga-tuner.rules ]]; then
 fi
 
 # The data directories and command scripts stay put when versions change.
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$new" /usr/bin/python3 -P -c '
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$new/hydra-control" /usr/bin/python3 -P -c '
 from hydra_control.storage import migrate
 migrate()'
 install -m644 update.sh uninstall.sh "$root/"
@@ -107,7 +105,7 @@ if [[ -d "$legacy" && ! -L "$legacy" ]]; then
     # Legacy builds put their profiles, logs and backups together. Redirect
     # their entry point so rollback shares the migrated files.
     if [[ -f "$app/hydra_control/__main__.py" ]]; then
-        cp "$new/hydra_control/storage.py" "$app/hydra_control/"
+        cp hydra_control/storage.py "$app/hydra_control/"
         sed -i -e '1i from . import storage' \
             -e 's/backup.default_path()/storage.BACKUPS \/ "original-buttons.json"/g' \
             -e 's/path.with_name("library.json")/storage.CONFIG \/ "library.json"/g' \
@@ -117,6 +115,19 @@ if [[ -d "$legacy" && ! -L "$legacy" ]]; then
             "$app/hydra_control/__main__.py"
     fi
 fi
+# Older updaters inspect __init__.py and restart via python -m hydra_control.
+# Keep a temporary bridge until the first normal launch of the executable.
+if [[ -f "$app/hydra_control/__init__.py" && ! -f "$app/hydra-control" ]]; then
+    mkdir "$new/hydra_control"
+    cp hydra_control/__init__.py "$new/hydra_control/"
+    cat > "$new/hydra_control/__main__.py" <<'BRIDGE'
+import os, sys
+from pathlib import Path
+program = Path(__file__).resolve().parents[1] / "hydra-control"
+os.execv(sys.executable, [sys.executable, "-I", str(program), *sys.argv[1:]])
+BRIDGE
+    touch "$new/.upgrade-bridge"
+fi
 if [[ -d "$app" ]]; then
     old="$new.old"
     mv -T "$app" "$old"
@@ -124,7 +135,7 @@ if [[ -d "$app" ]]; then
         mv -T "$old" "$app"
         exit 1
     fi
-    if diff -rq -x __pycache__ "$old/hydra_control" "$app/hydra_control" >/dev/null; then
+    if cmp -s "$old/hydra-control" "$app/hydra-control"; then
         rm -rf "$old"
     else
         rm -rf "$previous"
@@ -148,11 +159,18 @@ fi
 mkdir -p "$bin" "$HOME/.local/share/applications"
 install -Dm644 hydra_control/hydra-control.svg \
     "$HOME/.local/share/icons/hicolor/scalable/apps/hydra-control.svg"
-# -P: run the installed copy even when started from inside the project folder.
-printf '#!/bin/sh\nPYTHONPATH="%s" exec /usr/bin/python3 -P -m hydra_control "$@"\n' "$app" > "$bin/hydra-control"
+# Rollback may restore an older Python package.
+cat > "$bin/hydra-control" <<'LAUNCH'
+#!/bin/sh
+app="$HOME/.local/share/hydra-control/app"
+if [ -f "$app/hydra-control" ]; then
+    exec /usr/bin/python3 -I "$app/hydra-control" "$@"
+fi
+PYTHONPATH="$app" exec /usr/bin/python3 -P -m hydra_control "$@"
+LAUNCH
 chmod 755 "$bin/hydra-control"
 # The icon by its full path, so a stale icon cache can't leave it blank.
 sed -e "s|^Exec=.*|Exec=\"$bin/hydra-control\"|" \
-    -e "s|^Icon=.*|Icon=$app/hydra_control/hydra-control.svg|" packaging/hydra-control.desktop \
+    -e "s|^Icon=.*|Icon=$HOME/.local/share/icons/hicolor/scalable/apps/hydra-control.svg|" packaging/hydra-control.desktop \
     > "$HOME/.local/share/applications/hydra-control.desktop"
 echo "Installed. Open Hydra Control from your app menu, or run: $bin/hydra-control"

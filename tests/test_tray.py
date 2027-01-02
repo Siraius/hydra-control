@@ -65,3 +65,88 @@ def test_tray_sizes():
             assert image.width() == size
             assert image.pixelColor(0, 0).alpha() < 16
             assert image.pixelColor(size // 2, size // 2).alpha() == 255
+
+
+def test_editor_is_destroyed_and_rebuilt(window):
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
+
+    w = window
+    w.tray = tray.create(w)
+    w.tray.show()
+    w.pages.setCurrentIndex(2)
+    before = w.pages, w.settings, w.buttons.stage
+    worker = w.worker
+    w.close()
+    wait(lambda: w.pages is None)
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert not any(isValid(widget) for widget in before)
+    assert w.centralWidget() is None and w.dpi_timer.isActive() and w.battery_timer.isActive()
+    w.transport.values[7, 0] = [0, 51]
+    w._check_battery()
+    wait(lambda: w.tray.level == (20, False))
+    w._plate_event(6)
+    w.transport.values[4, 5] = [0, 3, 32, 3, 32, 0, 0]
+    w._check_dpi()
+    wait(lambda: w.state.dpi.active == 1)
+    assert w.pages is None and w.worker is worker
+    w.reveal()
+    assert w.pages.currentIndex() == 2 and w.pointer.active == 1
+    assert w.buttons.attached == 6 and w.battery.text() == "20%"
+    assert w.worker is worker
+    w.quit()
+
+
+def test_draft_survives_tray_close(window):
+    w = window
+    w.tray = tray.create(w)
+    w.tray.show()
+    w.pointer._set_value(0, 700)
+    w.close()
+    w.reveal()
+    assert w.pointer.stages[0] == (700, 700) and w.pointer.apply.isEnabled()
+    w.pointer._discard()
+    w.close()
+    wait(lambda: w.pages is None)
+    w.quit()
+
+
+def test_profile_and_updates_without_editor(window):
+    from hydra_control.updater import Updater
+    from test_auto_profiles import setup_rules, evaluate
+    w = window
+    w.tray = tray.create(w)
+    w.tray.show()
+    u = Updater(None, None, w, delay=10**6)
+    w.use_updater(u)
+    setup_rules(w)
+    w.close()
+    wait(lambda: w.pages is None)
+    evaluate(w)
+    assert w.library.active == "Gaming" and w.state.poll_rate == 500
+    u.updated.emit()
+    assert w.pages is None
+    w.reveal()
+    assert w.restart.isVisible() and w.settings.restart_pending
+    assert w.profile.text() == "Gaming" and w.pointer.poll.value() == 500
+    w.quit()
+
+
+def test_close_waits_for_write_and_handles_lost_mouse(window):
+    from threading import Event
+    w = window
+    w.tray = tray.create(w)
+    w.tray.show()
+    gate = Event()
+    updated = []
+    w._submit(lambda m: gate.wait(3), lambda _: updated.append(w.pages is not None))
+    w.close()
+    assert w.pages is not None
+    gate.set()
+    wait(lambda: w.pages is None)
+    assert updated == [True]
+    w._failed("Cable removed", True)
+    assert not w.connected and w.tray.level is None
+    w.reveal()
+    assert w.welcome_text.text() == "Cable removed"
+    w.quit()

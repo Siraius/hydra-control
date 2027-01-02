@@ -13,11 +13,7 @@ from PySide6.QtWidgets import (
 
 from . import actions, backup, library, macros, theme
 from .auto_profiles import AutomaticProfiles
-from .macro_page import MacroPage
 from .mouse import HYPERSHIFT, MouseAsleep, MouseError, parse_plate_event
-from .pages import ButtonsPage, LightingPage, PointerPage, ScrollPage
-from .settings import Settings
-from .stage import button_name
 from .transport import connection_name, device_snapshot, find_event_node
 from .widgets import Battery, button, label
 
@@ -27,15 +23,26 @@ class Worker(QThread):
     done = Signal(object, object)   # callback, result
     failed = Signal(str, bool)      # message, connection lost
     idle = Signal()
+    completed = Signal()
 
     def __init__(self, open_mouse):
         super().__init__()
         self._open = open_mouse
         self._jobs = queue.Queue()
+        self.pending = 0
+        self.completed.connect(self._completed)
         self._mouse = None
 
     def submit(self, job, callback, *, reopen=False):
+        self.pending += 1
         self._jobs.put((job, callback, reopen))
+
+    def _completed(self):
+        # Count queued callbacks too. A late idle signal must never tear down
+        # an editor while a second write is still waiting to update it.
+        self.pending -= 1
+        if not self.pending:
+            self.idle.emit()
 
     def stop(self):
         self._jobs.put(None)
@@ -59,8 +66,8 @@ class Worker(QThread):
                 self.failed.emit(str(e), self._mouse is None)
             except Exception as e:  # keep the thread alive and show the problem
                 self.failed.emit(f"Unexpected error: {e!r}", False)
-            if self._jobs.empty():
-                self.idle.emit()
+            del item, job, callback
+            self.completed.emit()
         self._drop()
 
     def _drop(self):
@@ -110,7 +117,7 @@ class PlateWatcher(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, open_mouse, backup_path=None, saved=None, *, watch_devices=False):
+    def __init__(self, open_mouse, backup_path=None, saved=None, *, watch_devices=False, start_hidden=False):
         super().__init__()
         self.library = saved or library.Library()
         self.state = None
@@ -124,53 +131,18 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1100, 700)
         self.resize(1240, 780)
 
-        self.buttons = ButtonsPage(self.library)
-        self.macros = MacroPage(self.library)
-        self.pointer = PointerPage()
-        self.scroll = ScrollPage()
-        self.lighting = LightingPage()
         self.auto = AutomaticProfiles(self)
-        self.settings = Settings(self)
-        self.settings.test_dpi.clicked.connect(lambda: self._show_dpi_popup(self.state.dpi))
         self._osd_request = None
-        self.pages = QStackedWidget()
-        center = QWidget()
-        layout = QVBoxLayout(center)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addWidget(self._top_bar())
-        layout.addWidget(self._update_bar())
-        self.body = QStackedWidget()
-        self.body.addWidget(self._welcome())
-        self.body.addWidget(self.pages)
-        layout.addWidget(self.body, 1)
-        self.setCentralWidget(center)
-        self.toast = QLabel(center)
-        self.toast.setObjectName("toast")
-        self.toast.hide()
-        self.toast_timer = QTimer(self, singleShot=True)
-        self.toast_timer.timeout.connect(self.toast.hide)
-
-        self.buttons.assign.connect(self._assign)
-        self.buttons.restore.connect(self._restore)
-        self.buttons.make_macro.connect(self._make_macro)
-        self.macros.save.connect(self._save_macro)
-        self.macros.delete.connect(self._delete_macro)
-        self.buttons.show_library()
-        self.pointer.apply_dpi.connect(lambda v: self._write(
-            lambda m: (m.set_dpi(v), m.dpi())[1], self.pointer.show_dpi, "DPI saved", "dpi"))
-        self.pointer.apply_poll.connect(lambda v: self._write(
-            lambda m: (m.set_poll_rate(v), m.poll_rate())[1], self.pointer.show_poll,
-            "Polling rate saved", "poll_rate"))
-        self.pointer.apply_sleep.connect(lambda v: self._write(
-            lambda m: (m.set_sleep_minutes(v), m.sleep_minutes())[1], self.pointer.show_sleep,
-            "Sleep timer saved", "sleep_minutes"))
-        self.scroll.apply.connect(lambda *v: self._write(
-            lambda m: (m.set_scroll(*v), m.scroll())[1], self.scroll.show_state,
-            "Scroll settings saved", "scroll"))
-        self.lighting.apply.connect(lambda v: self._write(
-            lambda m: ([m.set_light(z, l) for z, l in v.items()], m.lights())[1],
-            self.lighting.show_state, "Lighting saved", "lights"))
+        self.updater = None
+        self.update_ready = False
+        self.update_status = None
+        self.last_error = ""
+        self.pending_notice = ""
+        self.pages = None
+        self._release_pending = False
+        self._last_page = 0
+        if not start_hidden:
+            self._build_ui()
 
         self.plate_events = 0
         self.watcher = PlateWatcher(self)
@@ -213,6 +185,123 @@ class MainWindow(QMainWindow):
             self._notify(self.library.problem, error=True)
 
     # Layout
+    def _build_ui(self):
+        from .macro_page import MacroPage
+        from .pages import ButtonsPage, LightingPage, PointerPage, ScrollPage
+        from .settings import Settings
+
+        self.buttons = ButtonsPage(self.library)
+        self.macros = MacroPage(self.library)
+        self.pointer = PointerPage()
+        self.scroll = ScrollPage()
+        self.lighting = LightingPage()
+        self.settings = Settings(self)
+        self.settings.test_dpi.clicked.connect(lambda: self._show_dpi_popup(self.state.dpi))
+        self.pages = QStackedWidget()
+        center = QWidget()
+        layout = QVBoxLayout(center)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._top_bar())
+        layout.addWidget(self._update_bar())
+        self.body = QStackedWidget()
+        self.body.addWidget(self._welcome())
+        self.body.addWidget(self.pages)
+        layout.addWidget(self.body, 1)
+        self.setCentralWidget(center)
+        self.toast = QLabel(center)
+        self.toast.setObjectName("toast")
+        self.toast.hide()
+        self.toast_timer = QTimer(center, singleShot=True)
+        self.toast_timer.timeout.connect(self.toast.hide)
+
+        self.buttons.assign.connect(self._assign)
+        self.buttons.restore.connect(self._restore)
+        self.buttons.make_macro.connect(self._make_macro)
+        self.macros.save.connect(self._save_macro)
+        self.macros.delete.connect(self._delete_macro)
+        self.buttons.show_library()
+        self.pointer.apply_dpi.connect(lambda v: self._write(
+            lambda m: (m.set_dpi(v), m.dpi())[1], self.pointer.show_dpi, "DPI saved", "dpi"))
+        self.pointer.apply_poll.connect(lambda v: self._write(
+            lambda m: (m.set_poll_rate(v), m.poll_rate())[1], self.pointer.show_poll,
+            "Polling rate saved", "poll_rate"))
+        self.pointer.apply_sleep.connect(lambda v: self._write(
+            lambda m: (m.set_sleep_minutes(v), m.sleep_minutes())[1], self.pointer.show_sleep,
+            "Sleep timer saved", "sleep_minutes"))
+        self.scroll.apply.connect(lambda *v: self._write(
+            lambda m: (m.set_scroll(*v), m.scroll())[1], self.scroll.show_state,
+            "Scroll settings saved", "scroll"))
+        self.lighting.apply.connect(lambda v: self._write(
+            lambda m: ([m.set_light(z, l) for z, l in v.items()], m.lights())[1],
+            self.lighting.show_state, "Lighting saved", "lights"))
+
+        if self.updater:
+            self._attach_updates()
+
+    def has_drafts(self):
+        if self.pages is None:
+            return False
+        m = self.macros
+        return bool((self.state and (self.buttons.save.isEnabled() or self.pointer.apply.isEnabled()
+                                     or self.lighting.save.isEnabled()))
+                    or m.record.isChecked() or (m.macro and (
+                        m.name.text().strip() != m.macro.name or m.draft() != m.macro.steps)))
+
+    def _release_ui(self):
+        if not self._release_pending or self.isVisible() or self.quitting or self.worker.pending:
+            return
+        self._release_pending = False
+        if self.pages is None or self.has_drafts() or self.auto.editing:
+            return
+        self._last_page = self.pages.currentIndex()
+        self._restore_shown.clear()
+        self.settings.deleteLater()
+        self.takeCentralWidget().deleteLater()
+        # Keep the window shell, worker, state and tray. Release all Python
+        # references to the widget tree, including the detached settings dialog.
+        for name in ("settings", "buttons", "macros", "pointer", "scroll", "lighting", "pages",
+                     "body", "nav", "profile", "info", "battery", "battery_icon", "settings_button",
+                     "refresh_button", "retry", "welcome_title", "welcome_text", "update_bar",
+                     "restart", "toast", "toast_timer"):
+            setattr(self, name, None)
+        # Let deferred widget deletions run before returning reusable heap pages.
+        QTimer.singleShot(50, self, self._release_memory)
+
+    def _release_memory(self):
+        if self.pages is not None or self.quitting:
+            return
+        self.destroy()  # release the native window and its backing store
+        import ctypes
+        import gc
+        gc.collect()
+        trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
+        if trim is not None:  # glibc, once per close, never on a polling timer
+            trim(ctypes.c_size_t(0))
+
+    def _restore_ui(self):
+        self._release_pending = False
+        if self.pages is not None:
+            return
+        self._build_ui()
+        self._render_connection()
+        self._render_busy()
+        self.set_switching(self.auto.switching)
+        if self.state:
+            self._render_state()
+            self._render_battery()
+        if self.last_error and not self.connected:
+            self._show_disconnected()
+        self.nav.findChildren(QPushButton)[self._last_page].click()
+        if self.pending_notice:
+            self._notify(self.pending_notice, error=True)
+            self.pending_notice = ""
+
+    def set_switching(self, switching):
+        if self.pages is not None:
+            self.pages.setEnabled(not switching)
+            self.profile.setEnabled(not switching)
+
     def _top_bar(self):
         bar = QFrame()
         bar.setObjectName("topbar")
@@ -230,7 +319,7 @@ class MainWindow(QMainWindow):
         nav = QHBoxLayout(self.nav)
         nav.setContentsMargins(0, 0, 0, 0)
         nav.setSpacing(0)
-        group = QButtonGroup(self)
+        group = QButtonGroup(self.nav)
         for i, (name, page) in enumerate((("Buttons", self.buttons), ("Macros", self.macros),
                                           ("Pointer", self.pointer),
                                           ("Scroll wheel", self.scroll),
@@ -312,12 +401,24 @@ class MainWindow(QMainWindow):
         if on:
             self.auto.schedule()
         self._sync_timers()
+        if self.pages is not None:
+            self._render_connection()
+
+    def _render_connection(self):
+        on = self.connected
+        if self.state:
+            self.info.setText(connection_name(self.state.connection))
+            self.info.setToolTip(f"Naga V3 Pro, firmware {self.state.firmware}")
         self.body.setCurrentIndex(1 if on else 0)
         self.nav.setVisible(on)
         for w in (self.profile, self.info, self.battery, self.battery_icon, self.refresh_button):
             w.setVisible(on)
 
     def _notify(self, text, error=False):
+        if self.pages is None:
+            if error:
+                self.pending_notice = text
+            return
         self.toast.setProperty("error", error)
         self.toast.style().unpolish(self.toast)
         self.toast.style().polish(self.toast)
@@ -335,27 +436,56 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self._place_toast()
+        if self.pages is not None:
+            self._place_toast()
 
     # Updates
     def use_updater(self, updater):
-        self.settings.use_updater(updater)
-        updater.updated.connect(self.update_bar.show)
+        self.updater = updater
+        updater.updated.connect(self._update_installed)
+        updater.status.connect(self._update_status)
         updater.problem.connect(lambda text: self._notify(text, error=True))
+        if self.pages is not None:
+            self._attach_updates()
+
+    def _update_installed(self):
+        self.update_ready = True
+        if self.pages is not None:
+            self.update_bar.show()
+
+    def _update_status(self, text, running):
+        self.update_status = text, running
+
+    def _attach_updates(self):
+        self.settings.use_updater(self.updater)
+        if self.update_ready:
+            self.settings.installed()
+            self.update_bar.show()
+        elif self.update_status:
+            self.settings.show_status(*self.update_status)
 
     def _restart(self):
         if self.macros.may_leave():
             self._shut_down()  # lets go of the mouse first
+            if self.updater and self.updater.folder:
+                launcher = self.updater.folder / "app/hydra-control"
+                if launcher.is_file():
+                    QProcess.startDetached(sys.executable, ["-I", str(launcher), *sys.argv[1:]])
+                    return
             QProcess.startDetached(sys.executable, ["-P", "-m", "hydra_control", *sys.argv[1:]])
 
     # Tray
     def reveal(self):
+        self._restore_ui()
         self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
         self.show()
         self.raise_()
         self.activateWindow()
 
     def quit(self):
+        if self.pages is None:
+            self._shut_down()
+            return
         if self.macros.apply.isEnabled():
             self.reveal()  # so the question about unsaved changes has its window
         if self.macros.may_leave():
@@ -373,18 +503,22 @@ class MainWindow(QMainWindow):
     # Talking to the mouse
     def _submit(self, job, callback, *, reopen=False):
         self.busy = True
-        self.refresh_button.setEnabled(False)
-        self.retry.setEnabled(False)
+        self._render_busy()
         self.worker.submit(job, callback, reopen=reopen)
 
     def _idle(self):
         self.busy = False
-        self.refresh_button.setEnabled(True)
-        self.retry.setEnabled(True)
+        self._render_busy()
+        self._release_ui()
+
+    def _render_busy(self):
+        if self.pages is not None:
+            self.refresh_button.setEnabled(not self.busy)
+            self.retry.setEnabled(not self.busy)
 
     def _done(self, callback, result):
         callback(result)
-        if self.settings.isVisible():
+        if self.settings is not None and self.settings.isVisible():
             self.settings.show_state(self.state if self.connected else None)
 
     def refresh(self, *, reopen=False):
@@ -408,6 +542,7 @@ class MainWindow(QMainWindow):
         self._sync_timers()
 
     def showEvent(self, event):
+        self._restore_ui()
         super().showEvent(event)
         self._sync_timers()
         if self.devices is not None and not self.busy:
@@ -432,6 +567,10 @@ class MainWindow(QMainWindow):
         else:
             self.dpi_timer.stop()
         self._schedule_battery()
+
+    def follow_dpi(self, dpi):
+        if self.pages is not None:
+            self.pointer.follow_dpi(dpi)
 
     def _dpi_changed(self, old, new):
         if not old or not new or old.stages[old.active] == new.stages[new.active]:
@@ -535,7 +674,7 @@ class MainWindow(QMainWindow):
             self._show_plate(plate)
             if dpi is not None and dpi != self.state.dpi:
                 self.state.dpi = dpi
-                self.pointer.follow_dpi(dpi)
+                self.follow_dpi(dpi)
                 self._show_profile()
             self._set_connected(True)
             if self.devices and connection != self.devices[0][0]:
@@ -601,10 +740,8 @@ class MainWindow(QMainWindow):
             if result is None or result is MouseAsleep:
                 self.mouse_asleep = result is MouseAsleep
                 self.battery_last = time.monotonic()
-                self.battery.setText("—")
-                self.battery_icon.show_level(None, False)
                 self.state.battery = self.state.charging = None
-                self._battery_tooltip()
+                self._render_battery()
                 self._schedule_battery()
             else:
                 self._show_battery(*result)
@@ -644,7 +781,7 @@ class MainWindow(QMainWindow):
             if dpi is None or not self.connected or dpi == self.state.dpi:
                 return
             old, self.state.dpi = self.state.dpi, dpi
-            self.pointer.follow_dpi(dpi)
+            self.follow_dpi(dpi)
             self._show_profile()
             self._dpi_changed(old, dpi)
         self.worker.submit(job, finished)
@@ -667,7 +804,7 @@ class MainWindow(QMainWindow):
     def _plate_event(self, plate):
         self.plate_events += 1
         self._show_plate(plate)
-        if self.settings.isVisible():
+        if self.settings is not None and self.settings.isVisible():
             self.settings.show_state(self.state)
 
     def _follow_plate(self, plate):
@@ -677,19 +814,20 @@ class MainWindow(QMainWindow):
 
     def _show_plate(self, plate):
         self.state.plate = plate
-        if plate != self.buttons.attached:
+        if self.pages is not None and plate != self.buttons.attached:
             self._follow_plate(plate)
             self._notify(f"{plate}-button plate attached" if plate else "Side plate removed")
 
     def _show_connection(self):
+        self.last_error = ""
         s = self.state
-        self.info.setText(connection_name(s.connection))
-        self.info.setToolTip(f"Naga V3 Pro, firmware {s.firmware}")
         self.watcher.stop()
         if path := find_event_node(s.connection):
             self.watcher.start(path)
 
-    def _battery_tooltip(self):
+    def _render_battery(self):
+        percent, charging = self.state.battery, self.state.charging
+        level = "—" if percent is None else f"{percent}%" + (" charging" if charging else "")
         text = f"Last battery reading: {self.state.battery_checked}"
         if self.state.battery is None:
             text = "Battery unavailable. " + text
@@ -697,11 +835,15 @@ class MainWindow(QMainWindow):
             text += " · Charging status unavailable"
         else:
             text += " · Charging" if self.state.charging else " · Not charging"
-        self.battery.setToolTip(text)
-        self.battery_icon.setToolTip(text)
-        if self.tray:
+        if self.pages is not None:
+            self.battery_icon.show_level(percent, bool(charging))
+            self.battery.setText(level)
+            self.battery.setToolTip(text)
+            self.battery_icon.setToolTip(text)
+        if self.tray and (self.connected or not self.last_error):
             self.tray.show_battery(self.state.battery, self.state.charging)
-            self.tray.setToolTip(f"Hydra Control · {self.info.text()} · {self.battery.text()}\n{text}")
+            link = connection_name(self.state.connection)
+            self.tray.setToolTip(f"Hydra Control · {link} · {level}\n{text}")
 
     def _show_battery(self, percent, charging):
         if self.mouse_asleep:
@@ -710,9 +852,7 @@ class MainWindow(QMainWindow):
         self.mouse_asleep = False
         self.state.battery_checked = time.strftime("%H:%M:%S")
         self.state.battery, self.state.charging = percent, charging
-        self.battery_icon.show_level(percent, charging)
-        self.battery.setText(f"{percent}%" + (" charging" if charging else ""))
-        self._battery_tooltip()
+        self._render_battery()
         self._schedule_battery()
 
     def _show(self, s, *, profile_only=False):
@@ -723,6 +863,16 @@ class MainWindow(QMainWindow):
         if not profile_only:
             self._show_connection()
             self._show_battery(s.battery, s.charging)
+        if self.pages is not None:
+            self._render_state()
+        if profile_only:
+            return
+        self._set_connected(True)
+        if self.devices and s.connection != self.devices[0][0]:
+            self.rescan.start(10000)
+
+    def _render_state(self):
+        s = self.state
         self.buttons.show_state(s.buttons)
         self._follow_plate(s.plate)
         self.pointer.show_dpi(s.dpi)
@@ -733,11 +883,6 @@ class MainWindow(QMainWindow):
         self.macros.show_memory(s.macro_memory)
         self._show_profile()
         self._remember()
-        if profile_only:
-            return
-        self._set_connected(True)
-        if self.devices and s.connection != self.devices[0][0]:
-            self.rescan.start(10000)
 
     def _remember(self):
         """Note what the click-to-apply controls show while it matches the mouse."""
@@ -762,17 +907,22 @@ class MainWindow(QMainWindow):
                 self.rescan.start(1500 if self.connected else 10000)
             self.watcher.stop()
             self._set_connected(False)
-            self.settings.show_state(None)
+            self.last_error = message
+            if self.pages is not None:
+                self._show_disconnected()
             if self.tray:
                 self.tray.show_battery(None, None)
                 self.tray.setToolTip("Hydra Control · Disconnected")
-            self.welcome_title.setText("Your mouse isn't connected")
-            self.welcome_text.setText(message)
         else:
             self._notify(message, error=True)
             # Click-to-apply settings must not keep showing a choice that wasn't saved.
             for restore in self._restore_shown:
                 restore()
+
+    def _show_disconnected(self):
+        self.settings.show_state(None)
+        self.welcome_title.setText("Your mouse isn't connected")
+        self.welcome_text.setText(self.last_error)
 
     def _write(self, job, show, message, field=None):
         def finished(result):
@@ -838,8 +988,9 @@ class MainWindow(QMainWindow):
             self.library.written()
         except OSError as e:
             self._notify(f"Could not save on this computer: {e.strerror or e}", error=True)
-        self.buttons.show_library()
-        self.macros.show_library()
+        if self.pages is not None:
+            self.buttons.show_library()
+            self.macros.show_library()
 
     def _make_macro(self):
         self.nav.findChildren(QPushButton)[1].click()
@@ -864,6 +1015,7 @@ class MainWindow(QMainWindow):
                     self.macros.show_memory, "Macro updated on the mouse")
 
     def _delete_macro(self, macro):
+        from .stage import button_name
         users = self.library.macro_users(macro.id, self.state.buttons, button_name)
         if users:
             QMessageBox.information(self, "Macro in use",
@@ -888,6 +1040,8 @@ class MainWindow(QMainWindow):
 
     # Profiles
     def _show_profile(self):
+        if self.pages is None:
+            return
         name = self.library.active
         text = "Profiles"
         if name:
@@ -1038,7 +1192,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         if self.tray and self.tray.isVisible() and not self.quitting:
             e.ignore()
-            self.hide()  # stays in the tray until Quit
+            self.hide()
+            self._release_pending = True
+            self._release_ui()
             return
         self.auto.stop()
         self.timer.stop()

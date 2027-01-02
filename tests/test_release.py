@@ -103,7 +103,16 @@ def test_install_rollback_and_skip(home, monkeypatch):
     assert (r.CONFIG / "library.json").read_text() == "profiles"
     assert (r.ROOT / "backups/original-settings.json").read_text() == "settings"
     assert (r.ROOT / "logs/update.log").read_text() == "log"
-    assert (r.APP / "version").is_file() and not (r.APP / "source").exists()
+    binary = r.APP / "hydra-control"
+    assert os.access(binary, os.X_OK) and zipfile.is_zipfile(binary)
+    assert not (r.APP / "source").exists()
+    # The running legacy updater can still verify the new version and restart it.
+    assert (r.APP / "hydra_control/__init__.py").is_file()
+    env = dict(os.environ, PYTHONPATH=str(r.APP))
+    assert subprocess.check_output([sys.executable, "-P", "-m", "hydra_control", "--version"],
+                                   env=env, text=True).strip() == r.installed(r.APP)
+    assert subprocess.check_output([home / ".local/bin/hydra-control", "--version"],
+                                   text=True).strip() == r.installed(r.APP)
     assert r.main(["--auto"]) == 0
     assert r.main(["--undo"]) == 0
     assert r.installed(r.APP) == "0.6.0" and (r.ROOT / "update.sh").exists()
@@ -112,10 +121,15 @@ def test_install_rollback_and_skip(home, monkeypatch):
     assert r.main(["--undo"]) == 0
     assert r.installed(r.APP) == r.installed(Path("."))
     assert not list(r.ROOT.glob("app.new.*"))
-    env = dict(os.environ, PYTHONPATH=str(r.APP))
+    env = dict(os.environ, PYTHONPATH=str(binary))
     subprocess.run([sys.executable, "-P", "-c",
                     "from hydra_control.storage import finish_upgrade; finish_upgrade()"],
                    env=env, check=True)
+    assert list(r.APP.iterdir()) == [binary]
+    assert subprocess.run(["bash", r.ROOT / "update.sh", "--undo"]).returncode == 0
+    assert r.installed(r.APP) == "0.6.0"
+    subprocess.run(["bash", r.ROOT / "update.sh", "--undo"], check=True)
+    assert r.installed(r.APP) == r.installed(Path("."))
     assert {f.name for f in r.ROOT.iterdir()} == {
         "app", "previous", "config", "backups", "logs", "update.sh", "uninstall.sh"}
     uninstall = (r.ROOT / "uninstall.sh").read_text().replace("sudo ", "true ")
@@ -222,3 +236,57 @@ def test_release_version_order():
     for text in ("v0.8.0", "0.08.0", "0.8", "0.8.0-beta", "0.8.0+build"):
         with pytest.raises(ValueError):
             r.version(text)
+
+
+def test_zipapp_tray_start_and_reopen_after_update(home):
+    pytest.importorskip("PySide6.QtWidgets")
+    r.APP.mkdir(parents=True)
+    (r.ROOT / "update.sh").touch()
+    program = r.APP / "hydra-control"
+    r.pack(program)
+    r.pack(home / "other")
+    assert program.read_bytes() == (home / "other").read_bytes()
+    # Exercise the entry point with an emulated desktop tray. Move the archive
+    # before the first UI import, as the updater does when switching versions.
+    code = """
+import runpy, sys, time
+from pathlib import Path
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+from PySide6.QtCore import QCoreApplication, QEvent
+
+def run():
+    from hydra_control.window import MainWindow
+    from hydra_control.updater import update_folder
+    app = QApplication.instance()
+    window = next(w for w in app.topLevelWidgets() if isinstance(w, MainWindow))
+    def wait():
+        until = time.monotonic() + 5
+        while window.worker.pending:
+            app.processEvents()
+            time.sleep(.002)
+            assert time.monotonic() < until
+    try:
+        wait()
+        assert window.connected and window.pages is None and window.tray.isVisible()
+        assert 'hydra_control.pages' not in sys.modules
+        exe = Path(sys.argv[0])
+        assert update_folder() == exe.parent.parent
+        exe.rename(exe.with_name("previous"))
+        for _ in range(3):
+            window.reveal()
+            wait()
+            assert window.pages.count() == 5 and not window.settings_button.icon().isNull()
+            window.close()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            assert window.pages is None and window.worker.isRunning()
+    finally:
+        window.quit()
+    return 0
+
+QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)
+QApplication.exec = staticmethod(run)
+sys.argv = [sys.argv[1], "--tray", "--demo"]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    subprocess.run([sys.executable, "-I", "-c", code, str(program)], cwd=home,
+                   env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), check=True, timeout=20)

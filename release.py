@@ -38,11 +38,44 @@ def read(path):
 
 def installed(folder):
     # Legacy installations only recorded a Git commit.
-    source = read(folder / "hydra_control/__init__.py")
+    binary = folder / "hydra-control"
+    if binary.is_file():
+        with zipfile.ZipFile(binary) as package:
+            source = package.read("hydra_control/__init__.py").decode()
+    else:
+        source = read(folder / "hydra_control/__init__.py")
     match = re.search(r'^__version__ = "([0-9.]+)"$', source, re.M)
     if not match:
         raise ValueError(f"Cannot determine version in {folder}")
     return match[1]
+
+
+def pack(target):
+    """Build a reproducible executable zip from the verified release files."""
+    folder = Path(__file__).resolve().parent
+    bootstrap = """import os, runpy, sys
+# Keep deferred imports on the running version across an update or rollback.
+archive_fd = os.open(sys.argv[0], os.O_RDONLY)
+sys.path[0] = f"/proc/self/fd/{archive_fd}"
+if sys.argv[1:2] == ["--internal-update"]:
+    del sys.argv[1]
+    runpy.run_module("release", run_name="__main__")
+else:
+    from hydra_control.__main__ import main
+    sys.exit(main())
+"""
+    with target.open("xb") as stream:
+        stream.write(b"#!/usr/bin/python3 -I\n")
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as package:
+            def add(name, data):
+                package.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+
+            add("__main__.py", bootstrap)
+            add("release.py", (folder / "release.py").read_bytes())
+            for file in sorted((folder / "hydra_control").iterdir()):
+                if file.suffix in (".py", ".svg"):
+                    add(file.relative_to(folder).as_posix(), file.read_bytes())
+    target.chmod(0o755)
 
 
 def fetch(url):
@@ -148,7 +181,7 @@ def update(mode):
     latest = tag[1:]
     number = version(latest)
     current = APP if APP.is_dir() else ROOT
-    if (current / "hydra_control").is_dir() and (
+    if ((current / "hydra_control").is_dir() or (current / "hydra-control").is_file()) and (
             number <= version(installed(current)) or latest == read(SKIP)):
         print("No pending updates.")
         return 0
@@ -188,7 +221,10 @@ def main(args):
 
 if __name__ == "__main__":
     try:
-        sys.exit(main(sys.argv[1:]))
+        if len(sys.argv) == 3 and sys.argv[1] == "--pack":
+            pack(Path(sys.argv[2]))
+        else:
+            sys.exit(main(sys.argv[1:]))
     except HTTPError as error:
         print(error, file=sys.stderr)
         sys.exit(14)
