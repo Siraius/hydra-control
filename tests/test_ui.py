@@ -107,7 +107,7 @@ def test_dpi(window):
     page.apply.click()
     settle(w)
     assert t.values[4, 6][:3] == [1, 1, 4]
-    assert w.popup.text() == "DPI 1,250"
+    assert not w.popup.isVisible()
     assert t.values[4, 6][4:6] == [1250 >> 8, 1250 & 255]
     page._add()
     assert page.stages[-1] == (6400, 6400)
@@ -197,7 +197,7 @@ def test_plate_is_followed(window, tmp_path):
     os.write(fd, bytes([5, 0x0E, 4]))
     wait(lambda: page.attached == 6)
     assert page.stage.plate == 6 == page.plate.value()
-    assert w.popup.isVisible() and w.popup.text() == "6-button plate attached"
+    assert not w.popup.isVisible()
     assert w.lighting.stage.plate == 6
     # Looking at another plate offers the way back.
     page.plate.buttons[2].click()
@@ -211,11 +211,11 @@ def test_plate_is_followed(window, tmp_path):
     t.values[0, 0x39] = [1]
     w._check_plate()
     wait(lambda: page.attached == 2)
-    assert w.popup.text() == "2-button plate attached"
+    assert not w.popup.isVisible()
     t.values[0, 0x39] = [0]
     w._check_plate()
     wait(lambda: page.attached == 0)
-    assert w.popup.text() == "Side plate removed"
+    assert not w.popup.isVisible()
     assert page.plate_note.text() == "No plate attached" and page.stage.plate == 2
 
 
@@ -304,7 +304,7 @@ def test_dpi_button_is_followed(window):
     w._check_dpi()
     wait(lambda: not w.reading_dpi)
     assert page.active == 3 == w.state.dpi.active and not page.apply.isEnabled()
-    assert w.popup.isVisible() and w.popup.text() == "DPI 3,200"
+    assert not w.popup.isVisible()
 
 
 def test_dpi_button_keeps_unsaved_edit(window):
@@ -416,7 +416,7 @@ def test_kde_osd_unavailable(window, monkeypatch):
     monkeypatch.setattr(QApplication, "platformName", lambda: "wayland")
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
     monkeypatch.setattr(window, "_plasma_osd", lambda text: False)
-    window._show_dpi_popup(window.state.dpi)
+    window.settings.test_dpi.click()
     assert window.popup.isVisible() and window.popup.text() == "DPI 1,600"
 
 
@@ -607,6 +607,7 @@ def test_profile_dpi_preview_and_button(window):
     window.settings.test_dpi.click()
     assert window.popup.text() == "DPI 1,600 · Work & <Play>"
     assert window.popup.textFormat() == Qt.PlainText
+    window.showMinimized()
     press_dpi_button(window.transport, 3200)
     window._check_dpi()
     wait(lambda: not window.reading_dpi)
@@ -668,3 +669,27 @@ def test_manual_profile_recovers_partial_write(window, monkeypatch):
     assert w.profile.isEnabled() and w.pages.isEnabled()
     assert w.pointer.poll.value() == w.state.poll_rate == 500
     assert "rejected" in w.toast.text()
+
+
+def test_mouse_popup_only_while_minimized(window, monkeypatch):
+    w = window
+    messages = []
+    monkeypatch.setattr(QApplication, "platformName", lambda: "wayland")
+    monkeypatch.setattr(w, "_plasma_osd", lambda text: messages.append(text) or True)
+
+    def change(dpi, plate):
+        press_dpi_button(w.transport, dpi)
+        w._check_dpi()
+        wait(lambda: not w.reading_dpi)
+        w._plate_event(plate)
+
+    change(3200, 6)
+    assert not messages
+    w.showMinimized()
+    change(800, 2)
+    assert messages == ["DPI 800", "2-button plate attached"]
+    w.showNormal()
+    wait(lambda: not w._out_of_sight())
+    change(1600, 12)
+    assert len(messages) == 2
+    assert w.state.plate == 12 and w.state.dpi.active == 2

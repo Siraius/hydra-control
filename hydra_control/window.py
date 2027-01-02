@@ -200,7 +200,7 @@ class MainWindow(QMainWindow):
         self.scroll = ScrollPage()
         self.lighting = LightingPage()
         self.settings = Settings(self)
-        self.settings.test_dpi.clicked.connect(lambda: self._show_dpi_popup(self.state.dpi))
+        self.settings.test_dpi.clicked.connect(lambda: self._show_dpi_popup(self.state.dpi, preview=True))
         self.pages = QStackedWidget()
         center = QWidget()
         layout = QVBoxLayout(center)
@@ -555,6 +555,10 @@ class MainWindow(QMainWindow):
         self._sync_timers()
 
     def showEvent(self, event):
+        # Cancel any pending Plasma fallback when returning to the editor.
+        self._osd_request = None
+        self.popup_timer.stop()
+        self.popup.hide()
         self._restore_ui()
         super().showEvent(event)
         self._sync_timers()
@@ -590,12 +594,14 @@ class MainWindow(QMainWindow):
             return
         self._show_dpi_popup(new)
 
-    def _show_dpi_popup(self, dpi):
+    def _show_dpi_popup(self, dpi, *, preview=False):
         x, y = dpi.stages[dpi.active]
         value = f"{x:,}" if x == y else f"{x:,} × {y:,}"
-        self._show_mouse_popup(f"DPI {value}")
+        self._show_mouse_popup(f"DPI {value}", preview=preview)
 
-    def _show_mouse_popup(self, text):
+    def _show_mouse_popup(self, text, *, preview=False):
+        if not preview and not self._out_of_sight():
+            return
         if self.library.active:
             text += f" · {self.library.active}"
         platform = QApplication.platformName()

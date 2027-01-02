@@ -97,8 +97,9 @@ To start directly in the tray without creating the editor, run
 If the desktop has no tray, Hydra opens its window so you can still reach the controls.
 Launching Hydra again opens the existing instance.
 
-A brief popup shows the DPI and active profile when you change DPI in the app or
-with the mouse buttons. With no active profile, the popup shows only the DPI.
+Automatic DPI and side plate popups appear only while Hydra is minimized or closed
+to the tray. The open editor updates silently. DPI popups show the current DPI
+and the active profile, if selected.
 Attaching or removing a side plate uses the same popup, for example
 **6-button plate attached · Gaming**. Selecting a layout in the editor stays silent.
 On KDE Plasma Wayland, Hydra Control asks Plasma to display a mouse icon and the message
