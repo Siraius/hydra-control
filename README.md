@@ -206,8 +206,18 @@ numerically, so `0.10.0` follows `0.9.0`. Never reuse a published version or mov
 
 ### Publishing
 
-Set `__version__` in `hydra_control/__init__.py` and push the matching annotated Git tag, such as
-`v0.8.0`. The tag message becomes the release notes. Only plain three-part numbers without leading zeros qualify for automatic updates.
+Set `__version__` in `hydra_control/__init__.py`. Only plain three-part numbers without
+leading zeros qualify for automatic updates. Write a concise subject and a descriptive
+body for each commit. Explain the user impact, relevant tradeoffs and how to verify changes.
+
+Add `docs/releases/<version>.md` to the release commit with the highlights, behavior changes,
+upgrade steps and known limitations. Use the [0.9.0 notes](docs/releases/0.9.0.md) as an
+example. Preview the committed changes with
+`python3 release_notes.py v0.8.0 v0.9.0 --preview`, substituting the previous and next tags.
+Push a matching annotated tag such as `v0.9.0`. The workflow appends every commit since
+the previous release with a link, its subject and any description, followed by the full
+comparison link. If the version file is absent, the tag annotation supplies the summary.
+
 CI checks that the tag matches the app, installs the runtime archive on Arch, runs the full
 suite and checks removal. After the checks and lint pass, the publish job verifies the
 version is newer than the latest stable release and uploads that same ZIP to GitHub Releases.
