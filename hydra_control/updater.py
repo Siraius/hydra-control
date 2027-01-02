@@ -25,6 +25,7 @@ def source_folder(installed=Path(__file__).parents[1]):
 
 
 class Updater(QObject):
+    status = Signal(str, bool)
     updated = Signal()
     problem = Signal(str)
 
@@ -52,6 +53,7 @@ class Updater(QObject):
         except OSError as e:
             self._say(f"Could not check for updates: {e.strerror or e}")
             return
+        self.status.emit("Checking for updates…", True)
         self._poll.start()
 
     def _look(self):
@@ -62,11 +64,16 @@ class Updater(QObject):
         self._process = None
         if code == UPDATED:
             self.updated.emit()
-        elif code:
+        elif code == 0:
+            self.status.emit("No pending updates.", False)
+        elif code == 15:
+            self.status.emit("Unable to reach GitHub. Check your connection and try again.", False)
+        else:
             self._say(_MESSAGES.get(code, "The update didn't work. Details: {log}").format(
                 folder=self.folder, log=self.log))
 
     def _say(self, text):
+        self.status.emit(text, False)
         if text and text != self._said:  # once per session
             self._said = text
             self.problem.emit(text)

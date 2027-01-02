@@ -15,6 +15,7 @@ def _asset(name):
 
 
 ICON = _asset("hydra-control.svg")
+GEAR = _asset("gear.svg")
 
 QSS = f"""
 * {{ font-size: 13px; color: {TEXT}; }}

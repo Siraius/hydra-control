@@ -27,10 +27,23 @@ It talks to the mouse directly, so it needs no OpenRazer driver and no backgroun
 
 ![The Macros page, with the steps of a macro](docs/macros.png)
 
+## Settings
+
+Click the **Settings** gear at the top right to see the running version and the latest mouse readings.
+**Copy report** copies diagnostics to the clipboard without including profiles or macro contents.
+On installations linked to a Git checkout, **Check for updates** runs the same test and install
+process as automatic updates. Close Settings and choose **Restart to update** when prompted.
+
 ## Tray
 
 Closing the window leaves Hydra Control in the system tray. Click the icon to open it again,
 or right-click it and choose **Quit** to exit. It has no separate background service.
+
+A brief popup shows the active DPI when you change it in the app or with the mouse buttons.
+In the tray, Hydra Control checks live DPI once a second and pauses routine battery and plate
+checks. Rapid presses between checks can appear as one change. If the mouse stops answering,
+checks slow to once every ten seconds. Uncheck **Monitor DPI in background** in the tray menu
+to pause DPI checks too while hidden or minimized for this session.
 
 ## Install
 

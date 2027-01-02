@@ -107,6 +107,7 @@ def test_dpi(window):
     page.apply.click()
     settle(w)
     assert t.values[4, 6][:3] == [1, 1, 4]
+    assert w.popup.text() == "DPI 1,250"
     assert t.values[4, 6][4:6] == [1250 >> 8, 1250 & 255]
     page._add()
     assert page.stages[-1] == (6400, 6400)
@@ -298,7 +299,7 @@ def test_dpi_button_is_followed(window):
     w._check_dpi()
     wait(lambda: not w.reading_dpi)
     assert page.active == 3 == w.state.dpi.active and not page.apply.isEnabled()
-    assert w.toast.text() == "DPI 3,200"
+    assert w.popup.isVisible() and w.popup.text() == "DPI 3,200"
 
 
 def test_dpi_button_keeps_unsaved_edit(window):
@@ -314,3 +315,75 @@ def test_dpi_button_keeps_unsaved_edit(window):
 def test_dpi_check_runs_by_itself(window):
     press_dpi_button(window.transport, 400)
     wait(lambda: window.pointer.active == 0)
+
+
+def test_tray_dpi_cost_and_popup(window):
+    w, t = window, window.transport
+    w.hide()
+    assert not w.timer.isActive() and w.dpi_timer.isActive()
+    w.dpi_timer.stop()
+    t.sent.clear()
+    w._check_dpi()
+    wait(lambda: not w.reading_dpi)
+    assert len(t.sent) == 1 and not w.popup.isVisible()
+    press_dpi_button(t, 800)
+    w._check_dpi()
+    wait(lambda: not w.reading_dpi)
+    assert len(t.sent) == 2 and w.popup.text() == "DPI 800"
+    assert w.popup.isVisible() and not w.isVisible()
+    assert w.popup.windowFlags() & Qt.WindowDoesNotAcceptFocus
+    wait(lambda: not w.popup.isVisible())
+    w.set_background_dpi(False)
+    w._check_dpi()
+    assert not w.dpi_timer.isActive() and not w.reading_dpi
+    w.show()
+    assert w.timer.isActive() and w.dpi_timer.isActive()
+
+
+def test_background_sleep_backoff(window):
+    w, t = window, window.transport
+    w.hide()
+    t.asleep = True
+    t.sent.clear()
+    w._check_dpi()
+    wait(lambda: not w.reading_dpi)
+    assert len(t.sent) == 1 and w.dpi_timer.interval() == 10000
+    t.asleep = False
+    w._check_dpi()
+    wait(lambda: not w.reading_dpi)
+    assert w.dpi_timer.interval() == 1000
+
+
+def test_settings_report(window):
+    gear = window.settings_button
+    assert gear.accessibleName() == "Settings" and not gear.text()
+    assert not gear.icon().pixmap(22).isNull() and not window.nav.isAncestorOf(gear)
+    from hydra_control import __version__
+    window.dpi_timer.stop()
+    window.transport.sent.clear()
+    window.settings_button.click()
+    page = window.settings
+    assert page.isVisible() and not page.check.isEnabled()
+    assert not window.transport.sent
+    window._plate_event(6)
+    press_dpi_button(window.transport, 3200)
+    window._check_dpi()
+    wait(lambda: not window.reading_dpi)
+    page.copy_report()
+    text = QApplication.clipboard().text()
+    assert __version__ in text and "Active DPI: 3,200" in text and "Side plate: 6 buttons" in text
+    window._failed("Disconnected", True)
+    page.copy_report()
+    assert "Disconnected" in QApplication.clipboard().text()
+    assert "Active DPI" not in QApplication.clipboard().text()
+
+
+def test_six_button_plate_positions(window):
+    window._plate_event(6)
+    stage = window.buttons.stage
+    scale, dx, dy = stage._transform()
+    for row, ids in enumerate(((0x50, 0x51, 0x52), (0x55, 0x54, 0x53))):
+        for col, bid in enumerate(ids):
+            pos = QPointF(dx + (171 + 94 * col) * scale, dy + (210 + 80 * row) * scale)
+            QTest.mouseClick(stage, Qt.LeftButton, pos=pos.toPoint())
+            assert stage.current == bid

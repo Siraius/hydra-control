@@ -53,3 +53,19 @@ def test_source_folder(tmp_path):
     assert source_folder(tmp_path) is None
     (project / ".git").mkdir()
     assert source_folder(tmp_path) == project
+
+
+@pytest.mark.parametrize("code, result", [(0, "No pending"), (15, "Unable to reach"), (10, "installed")])
+def test_settings_manual_check(window, tmp_path, code, result):
+    folder = script(tmp_path / "project", f'[ "$1" = --auto ] && exit {code}')
+    updater = Updater(folder, tmp_path / "log", window, delay=10**6, poll=5)
+    window.use_updater(updater)
+    window.settings_button.click()
+    page = window.settings
+    page.check.click()
+    assert not page.check.isEnabled() and "Checking" in page.status.text()
+    wait(lambda: updater._process is None)
+    assert result in page.status.text()
+    assert page.check.isEnabled() == (code != 10)
+    page.close()
+    assert window.restart.isVisible() == (code == 10)

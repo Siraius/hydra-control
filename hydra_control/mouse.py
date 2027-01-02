@@ -131,7 +131,7 @@ class Mouse:
     def close(self):
         self.transport.close()
 
-    def query(self, cls, cmd, size, args=(), echo=0, skip=0):
+    def query(self, cls, cmd, size, args=(), echo=0, skip=0, *, attempts=3):
         """Send one command and return its 80 argument bytes.
 
         `echo` leading arguments must come back unchanged, so that a late answer
@@ -140,7 +140,7 @@ class Mouse:
         """
         request = build_report(cls, cmd, size, args)
         status = None
-        for _attempt in range(3):
+        for _attempt in range(attempts):
             self.transport.send(request)
             for _poll in range(12):
                 self._sleep(0.03)
@@ -186,17 +186,35 @@ class Mouse:
             stages.append((s[1] << 8 | s[2], s[3] << 8 | s[4]))
         return Dpi(stages, ids.index(active_id) if active_id in ids else 0)
 
+    def live_dpi(self, attempts=3):
+        a = self.query(0x04, 0x85, 7, [LIVE], attempts=attempts)
+        return a[1] << 8 | a[2], a[3] << 8 | a[4]
+
+    def poll_dpi(self, cached):
+        """A button normally only selects another known stage."""
+        if cached is None:
+            return self.current_dpi()
+        try:
+            now = self.live_dpi(attempts=1)  # the next tick can retry
+        except MouseAsleep:
+            raise
+        except MouseError:
+            return self.dpi()  # firmware without live readback
+        if now == cached.stages[cached.active]:
+            return cached
+        if now in cached.stages:
+            return Dpi(cached.stages, cached.stages.index(now))
+        return self.dpi()
+
     def current_dpi(self):
         """The stages, with the one in use going by the DPI the sensor is set to right now.
 
         The mouse's own buttons change that without the app being involved.
         """
         dpi = self.dpi()
-        a = self.optional(lambda: self.query(0x04, 0x85, 7, [LIVE]))
-        if a is not None:
-            now = (a[1] << 8 | a[2], a[3] << 8 | a[4])
-            if now in dpi.stages and dpi.stages[dpi.active] != now:
-                dpi.active = dpi.stages.index(now)
+        now = self.optional(self.live_dpi)
+        if now in dpi.stages and dpi.stages[dpi.active] != now:
+            dpi.active = dpi.stages.index(now)
         return dpi
 
     def set_dpi(self, dpi):

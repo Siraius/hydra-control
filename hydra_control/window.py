@@ -3,8 +3,8 @@ import os
 import queue
 import sys
 
-from PySide6.QtCore import QObject, QProcess, QSocketNotifier, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QObject, QProcess, QSize, QSocketNotifier, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
@@ -13,6 +13,7 @@ from . import actions, backup, library, macros, theme
 from .macro_page import MacroPage
 from .mouse import HYPERSHIFT, MouseError, parse_plate_event
 from .pages import ButtonsPage, LightingPage, PointerPage, ScrollPage
+from .settings import Settings
 from .stage import button_name
 from .transport import find_event_node
 from .widgets import Battery, button, label
@@ -121,6 +122,7 @@ class MainWindow(QMainWindow):
         self.pointer = PointerPage()
         self.scroll = ScrollPage()
         self.lighting = LightingPage()
+        self.settings = Settings(self)
         self.pages = QStackedWidget()
         center = QWidget()
         layout = QVBoxLayout(center)
@@ -170,13 +172,20 @@ class MainWindow(QMainWindow):
         self.worker.start()
         self.timer = QTimer(self, interval=5000)
         self.timer.timeout.connect(self._tick)
-        self.timer.start()
+        self.background_dpi = True
         self.ticks = 0
         # Often enough that a press of a DPI button shows up straight away.
         self.reading_dpi = False
         self.dpi_timer = QTimer(self, interval=1000)
         self.dpi_timer.timeout.connect(self._check_dpi)
-        self.dpi_timer.start()
+        self.popup = QLabel(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
+                            Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
+        self.popup.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.popup.setStyleSheet(f"background: {theme.PANEL}; color: {theme.TEXT}; "
+                                 f"border-left: 4px solid {theme.ACCENT}; padding: 12px 22px; "
+                                 "font-size: 22px; font-weight: bold;")
+        self.popup_timer = QTimer(self, singleShot=True, interval=1500)
+        self.popup_timer.timeout.connect(self.popup.hide)
         self.refresh()
         if self.library.problem:
             self._notify(self.library.problem, error=True)
@@ -232,7 +241,19 @@ class MainWindow(QMainWindow):
         row.addWidget(self.battery)
         row.addSpacing(8)
         row.addWidget(self.refresh_button)
+        self.settings_button = button("", "quiet", self._open_settings)
+        self.settings_button.setIcon(QIcon(theme.GEAR))
+        self.settings_button.setIconSize(QSize(22, 22))
+        self.settings_button.setFixedSize(36, 36)
+        self.settings_button.setStyleSheet("padding: 0;")
+        self.settings_button.setAccessibleName("Settings")
+        self.settings_button.setToolTip("Settings")
+        row.addWidget(self.settings_button)
         return bar
+
+    def _open_settings(self):
+        self.settings.show_state(self.state if self.connected else None)
+        self.settings.open()
 
     def _update_bar(self):
         self.update_bar = QFrame()
@@ -266,6 +287,7 @@ class MainWindow(QMainWindow):
 
     def _set_connected(self, on):
         self.connected = on
+        self._sync_timers()
         self.body.setCurrentIndex(1 if on else 0)
         self.nav.setVisible(on)
         for w in (self.profile, self.info, self.battery, self.battery_icon, self.refresh_button):
@@ -293,6 +315,7 @@ class MainWindow(QMainWindow):
 
     # Updates
     def use_updater(self, updater):
+        self.settings.use_updater(updater)
         updater.updated.connect(self.update_bar.show)
         updater.problem.connect(lambda text: self._notify(text, error=True))
 
@@ -337,6 +360,8 @@ class MainWindow(QMainWindow):
 
     def _done(self, callback, result):
         callback(result)
+        if self.settings.isVisible():
+            self.settings.show_state(self.state if self.connected else None)
 
     def refresh(self):
         if not self.connected:
@@ -354,10 +379,53 @@ class MainWindow(QMainWindow):
                 self._notify("Saved a copy of your mouse's settings")
         self._submit(job, finished)
 
+    def set_background_dpi(self, enabled):
+        self.background_dpi = enabled
+        self._sync_timers()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_timers()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._sync_timers()
+
+    def _sync_timers(self):
+        if self.quitting:
+            return
+        visible = self.isVisible() and not self.isMinimized()
+        if visible:
+            self.timer.start()
+        else:
+            self.timer.stop()
+        if self.connected and (visible or self.background_dpi):
+            self.dpi_timer.start(1000)
+        else:
+            self.dpi_timer.stop()
+
+    def _dpi_changed(self, old, new):
+        if not old or not new or old.stages[old.active] == new.stages[new.active]:
+            return
+        x, y = new.stages[new.active]
+        value = f"{x:,}" if x == y else f"{x:,} × {y:,}"
+        text = f"DPI {value}"
+        if QApplication.platformName().startswith("wayland") and self.tray and self.tray.supportsMessages():
+            self.tray.showMessage("Hydra Control", text, self.tray.NoIcon, 1500)
+            return
+        self.popup.setText(text)
+        self.popup.adjustSize()
+        screen = QApplication.screenAt(QCursor.pos()) or self.screen()
+        area = screen.availableGeometry()
+        self.popup.move(area.center().x() - self.popup.width() // 2,
+                        area.bottom() - self.popup.height() - 64)
+        self.popup.show()
+        self.popup_timer.start()
+
     def _out_of_sight(self):
         # Wayland doesn't tell programs they're minimized, only that nothing shows.
         handle = self.windowHandle()
-        return self.isMinimized() or bool(handle) and not handle.isExposed()
+        return not self.isVisible() or self.isMinimized() or (bool(handle) and not handle.isExposed())
 
     def _tick(self):
         if self.busy or self._out_of_sight():
@@ -372,26 +440,29 @@ class MainWindow(QMainWindow):
 
     def _check_dpi(self):
         """Says nothing if the mouse is asleep."""
-        if self.busy or self.reading_dpi or not self.connected or self._out_of_sight():
+        if self.busy or self.reading_dpi or not self.connected:
+            return
+        background = self._out_of_sight()
+        if background and not self.background_dpi:
             return
         self.reading_dpi = True
+        cached = self.state.dpi
 
         def job(m):
             try:
-                return m.current_dpi()
+                return m.poll_dpi(cached) if background else m.current_dpi()
             except MouseError:
                 return None
 
         def finished(dpi):
             self.reading_dpi = False
+            self.dpi_timer.setInterval(10000 if dpi is None and self._out_of_sight() else 1000)
             if dpi is None or not self.connected or dpi == self.state.dpi:
                 return
             old, self.state.dpi = self.state.dpi, dpi
             self.pointer.follow_dpi(dpi)
             self._show_profile()
-            now = dpi.stages[dpi.active][0]
-            if old and old.stages[old.active][0] != now:
-                self._notify(f"DPI {now:,}")
+            self._dpi_changed(old, dpi)
         self.worker.submit(job, finished)
 
     def _check_plate(self):
@@ -412,6 +483,8 @@ class MainWindow(QMainWindow):
     def _plate_event(self, plate):
         self.plate_events += 1
         self._show_plate(plate)
+        if self.settings.isVisible():
+            self.settings.show_state(self.state)
 
     def _follow_plate(self, plate):
         self.buttons.show_plate(plate)
@@ -419,15 +492,19 @@ class MainWindow(QMainWindow):
             self.lighting.stage.set_plate(plate)
 
     def _show_plate(self, plate):
+        self.state.plate = plate
         if plate != self.buttons.attached:
             self._follow_plate(plate)
             self._notify(f"{plate}-button plate attached" if plate else "Side plate removed")
 
     def _show_battery(self, percent, charging):
+        self.state.battery, self.state.charging = percent, charging
         self.battery_icon.show_level(percent, charging)
         self.battery.setText(f"{percent}%" + (" charging" if charging else ""))
 
     def _show(self, s):
+        if self.connected:
+            self._dpi_changed(self.state.dpi, s.dpi)
         self.state = s
         self.library.on_mouse = {actions.macro_id(a) for a in s.buttons.values()} - {None}
         self.info.setText(s.connection)
@@ -460,6 +537,7 @@ class MainWindow(QMainWindow):
         if lost or not self.connected:
             self.watcher.stop()
             self._set_connected(False)
+            self.settings.show_state(None)
             self.welcome_title.setText("Your mouse isn't connected")
             self.welcome_text.setText(message)
         else:
@@ -470,6 +548,8 @@ class MainWindow(QMainWindow):
 
     def _write(self, job, show, message, field=None):
         def finished(result):
+            if field == "dpi":
+                self._dpi_changed(self.state.dpi, result)
             show(result)
             if field:
                 setattr(self.state, field, result)
@@ -709,6 +789,8 @@ class MainWindow(QMainWindow):
             return
         self.timer.stop()
         self.dpi_timer.stop()
+        self.quitting = True
+        self.popup.close()
         self.watcher.stop()
         self.worker.stop()
         super().closeEvent(e)
