@@ -56,6 +56,8 @@ class DemoTransport:
             args = self.values[key]
         else:
             return self._answer(5, cls, cmd, size, args)
+        if cls == 0x0F and not write:
+            args[0] = 0  # a real V3 Pro doesn't repeat the storage byte here
         self._answer(OK, cls, cmd, size, args)
 
     def _macro(self, cmd, args):

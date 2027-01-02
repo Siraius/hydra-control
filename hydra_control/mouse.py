@@ -130,11 +130,12 @@ class Mouse:
     def close(self):
         self.transport.close()
 
-    def query(self, cls, cmd, size, args=(), echo=0):
+    def query(self, cls, cmd, size, args=(), echo=0, skip=0):
         """Send one command and return its 80 argument bytes.
 
         `echo` leading arguments must come back unchanged, so that a late answer
-        to the previous command can't be mistaken for this one.
+        to the previous command can't be mistaken for this one. The first `skip` of
+        them aren't compared.
         """
         request = build_report(cls, cmd, size, args)
         status = None
@@ -148,7 +149,7 @@ class Mouse:
                 if r[0] != OK:
                     status = r[0]
                     break
-                if r[88] == checksum(r) and r[8:8 + echo] == request[8:8 + echo]:
+                if r[88] == checksum(r) and r[8 + skip:8 + echo] == request[8 + skip:8 + echo]:
                     return r[8:88]
             if status not in (None, TIMEOUT):
                 raise MouseError(f"The mouse refused command {cls:02X}/{cmd:02X} (status {status}).")
@@ -232,9 +233,13 @@ class Mouse:
                                      "smart_reel": bool(smart_reel)}, "scroll")
 
     # Lighting
+    def _read_light(self, cmd, size, zone):
+        # The V3 Pro answers with 0 where STORED was asked for, so only the zone is compared.
+        return self.query(0x0F, cmd, size, [STORED, zone], echo=2, skip=1)
+
     def light(self, zone):
-        e = self.query(0x0F, 0x82, 0x0C, [STORED, zone], echo=2)
-        b = self.query(0x0F, 0x84, 3, [STORED, zone], echo=2)
+        e = self._read_light(0x82, 0x0C, zone)
+        b = self._read_light(0x84, 3, zone)
         color = tuple(e[6:9]) if e[2] in (1, 2) and e[5] else (0, 255, 0)
         return Light(e[2], color, b[2])
 
@@ -249,7 +254,7 @@ class Mouse:
 
     def effect(self, zone):
         """The effect exactly as the mouse describes it, with speed, direction and colors."""
-        return bytes(self.query(0x0F, 0x82, 0x0C, [STORED, zone], echo=2)[2:12])
+        return bytes(self._read_light(0x82, 0x0C, zone)[2:12])
 
     def restore_light(self, zone, effect, brightness):
         """Put back what `effect` returned earlier."""
