@@ -33,15 +33,17 @@ On KDE Plasma 6, including Wayland, open **Profiles → Automatic profiles…**.
 The top bar shows the current profile name in place of **Profiles** when one is selected.
 If you have no profiles yet, Hydra asks you to save the current settings first.
 
-1. Launch the app or game. Click **Detect apps** and pick its identifier, or type its
-   exact app ID, window class or executable name. For Steam games, choose a game-specific
-   identifier such as `steam_app_123456` when available. Linking a shared launcher
-   or executable can match several games.
-2. Pick a saved profile. Choose **While focused** to switch back when you Alt+Tab,
-   or **While running** to keep that profile after you switch windows.
-3. Click **Add link**. Repeat for other apps, then click **Save rules**.
-   Click a saved row to edit it. Uncheck **Switch profiles automatically** and
-   save to pause switching without removing your links.
+1. Launch the app or game. Click **Add app**, search for its name and click **Add**.
+   Hydra looks up names locally using Steam libraries and desktop shortcuts. It uses
+   the original identifier to match the app. Hover over a name to see that identifier.
+2. Choose a profile in the app's row. Pick **While focused** to switch back when you
+   Alt+Tab, or **While running** to keep the profile when you switch windows.
+3. Use **••• → Rename** to customize a name or **Remove** to unlink an app. Click
+   **Save changes** when done. Uncheck **Enabled** and save to pause all switching.
+
+If detection misses a game, choose **Add app → Enter ID manually** and enter its
+exact app ID, window class or executable name. Prefer a game-specific ID over
+a shared launcher. For example, `steam_app_1422450` appears as **Deadlock**.
 
 A focused match takes priority. Otherwise the first matching **While running** link
 in the list wins. Hydra waits about 700 ms for window changes to settle and defers

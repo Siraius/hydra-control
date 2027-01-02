@@ -96,23 +96,60 @@ def test_rules_and_recovery_survive_restart(window, tmp_path):
     assert library.Library(path).return_to is None
 
 
-def test_dialog(window):
+def test_dialog(window, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QInputDialog
+    from hydra_control.auto_profiles import AppPicker
     setup_rules(window)
-    dialog = LinkDialog(window, window.auto.watch)
-    assert dialog.app.count() == 2
-    dialog.app.setEditText("org.kde.kdenlive.desktop")
-    dialog.profile.setCurrentText("Work")
-    dialog.add.click()
-    assert dialog.links["org.kde.kdenlive"] == ["Work", "focus"]
-    dialog.edit(dialog.rows.item(2))
-    dialog.mode.setCurrentIndex(1)
-    dialog.add.click()
-    assert dialog.links["org.kde.kdenlive"] == ["Work", "running"]
-    dialog.rows.setCurrentRow(0)
-    dialog.remove.click()
-    assert "steam_app_123" not in dialog.links
-    assert "steam_app_123" in window.library.links
+    watch = window.auto.watch
+    watch.windows = [(123, {"deadlock.exe", "steam_app_1422450", "wine64"}),
+                     (234, {"org.kde.kdenlive", "kdenlive"})]
+    dialog = LinkDialog(window, watch)
+    picker = AppPicker(dialog)
+    assert picker.list.count() == 2
+    picker.search.setText("dead")
+    assert picker.list.currentItem().text() == "Deadlock"
+    picker.choose()
+    assert picker.key == "steam_app_1422450"
+    key = "steam_app_123"
+    profile, mode = dialog.controls[key]
+    profile.setCurrentText("Work")
+    mode.setCurrentIndex(0)
+    assert dialog.links[key] == ["Work", "focus"]
+    assert window.library.links[key] == ["Gaming", "running"]
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("My game", True))
+    dialog.rename(key)
+    assert dialog.aliases[key] == "My game"
+    assert dialog.links[key] == ["Work", "focus"]
+    window.library.path = tmp_path / "library.json"
+    window.library.aliases = dict(dialog.aliases)
+    window.library.save()
+    assert library.Library(window.library.path).aliases[key] == "My game"
+    dialog.unlink(key)
+    assert key not in dialog.links and key not in dialog.aliases
+    assert key in window.library.links
     dialog.reject()
+
+
+def test_names_from_local_library(tmp_path, monkeypatch):
+    from hydra_control.app_names import AppNames
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    steam = tmp_path / "Steam/steamapps"
+    steam.mkdir(parents=True)
+    drive = tmp_path / "second drive"
+    (drive / "steamapps").mkdir(parents=True)
+    (steam / "libraryfolders.vdf").write_text(f'"path"  "{drive}"')
+    (drive / "steamapps/appmanifest_123.acf").write_text('"name"  "Example Game"')
+    apps = tmp_path / "applications"
+    apps.mkdir()
+    (apps / "org.example.editor.desktop").write_text(
+        "[Desktop Entry]\nName=Example Studio\n[Desktop Action New]\nName=New window")
+    names = AppNames()
+    assert names.title("STEAM_APP_123") == "Example Game"
+    assert names.title("steam_app_1422450") == "Deadlock"
+    assert names.title("org.example.editor") == "Example Studio"
+    assert names.title("custom_game.exe") == "Custom Game"
+    assert names.title("steam_app_456") == "Steam game 456"
 
 
 def test_watch_process_after_last_window(window):

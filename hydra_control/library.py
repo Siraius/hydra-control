@@ -92,6 +92,7 @@ class Library:
         self.on_mouse = set()  # ids the mouse's buttons use, perhaps from other software
         self.problem = ""
         self.links = {}  # app identifier -> [profile name, trigger]
+        self.aliases = {}
         self.automatic = False
         self.return_to = None
         if path and path.exists():
@@ -109,6 +110,10 @@ class Library:
                                   if app and isinstance(rule, list) and len(rule) == 2
                                   and isinstance(rule[0], str) and rule[0] in self.profiles
                                   and rule[1] in ("focus", "running")}
+                aliases = data.get("aliases", {})
+                if isinstance(aliases, dict):
+                    self.aliases = {k: v for k, v in aliases.items()
+                                    if k in self.links and isinstance(v, str) and v.strip()}
                 self.automatic = bool(self.links) and data.get("automatic") is True
                 saved = data.get("return_to")
                 if isinstance(saved, dict) and isinstance(saved.get("settings"), dict):
@@ -135,7 +140,7 @@ class Library:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"active": self.active, "profiles": self.profiles,
-                                   "links": self.links, "automatic": self.automatic,
+                                   "links": self.links, "automatic": self.automatic, "aliases": self.aliases,
                                    "return_to": self.return_to,
                                    "macros": [asdict(m) for m in self.macros.values()]}, indent=1))
         tmp.replace(self.path)
@@ -143,6 +148,7 @@ class Library:
     def relink(self, old, new=None):
         self.links = {app: [new if name == old else name, mode]
                       for app, (name, mode) in self.links.items() if name != old or new}
+        self.aliases = {k: v for k, v in self.aliases.items() if k in self.links}
         if not self.links:
             self.automatic = False
         if self.return_to and self.return_to.get("name") == old:
