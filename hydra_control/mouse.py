@@ -58,7 +58,7 @@ class State:
     connection: str = ""
     firmware: str = ""
     battery: int | None = None
-    charging: bool = False
+    charging: bool | None = None
     plate: int | None = None  # 12, 6, 2, 0 when detached, None when not reported
     # Each settings section is None when the mouse wouldn't report it.
     dpi: Dpi | None = None
@@ -68,6 +68,7 @@ class State:
     lights: dict | None = None
     buttons: dict = field(default_factory=dict)  # mapping key -> 7 action bytes
     macro_memory: tuple | None = None  # (free, total) bytes
+    battery_checked: str = ""
 
 
 def build_report(cls, cmd, size, args=()):
@@ -411,6 +412,6 @@ class Mouse:
     def read_state(self):
         o = self.optional
         return State(self.transport.connection, self.firmware(), self.battery(),
-                     bool(o(self.charging)), o(self.plate), o(self.current_dpi), o(self.poll_rate),
+                     o(self.charging), o(self.plate), o(self.current_dpi), o(self.poll_rate),
                      o(self.sleep_minutes), o(self.scroll), o(self.lights), self.buttons(),
                      o(self.macro_memory))

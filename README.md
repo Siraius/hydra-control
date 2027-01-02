@@ -45,10 +45,23 @@ through its native on-screen display. Plasma controls the position, theme and du
 If the service is unavailable, Hydra Control falls back to its own popup on KDE.
 Use **Settings → Test DPI popup** to preview the current reading without changing the mouse.
 
-In the tray, Hydra Control checks live DPI once a second and pauses routine battery and plate
-checks. Rapid presses between checks can appear as one change. If the mouse stops answering,
+In the tray, Hydra Control checks live DPI once a second and pauses routine plate checks.
+Rapid presses between checks can appear as one change. If the mouse stops answering,
 checks slow to once every ten seconds. Uncheck **Monitor DPI in background** in the tray menu
 to pause DPI checks too while hidden or minimized for this session.
+
+### Battery and connection
+
+**Wired (USB)** means the mouse answered through the data cable. **Wireless (2.4 GHz)**
+means it answered through the receiver. Hydra Control tries the cable first when both are
+present. Charging is reported independently, so a full wired mouse can show “Not charging”.
+
+Hydra Control watches for USB changes while open or in the tray. It checks battery on
+connection, on reopening the window and about once a minute while visible. With background
+DPI monitoring enabled, a successful DPI check also triggers a battery reading when due.
+Hover the battery or tray icon, or open **Settings**, for the time of the last successful
+reading. A dash means a battery check failed. After **Quit**, the next launch detects
+the current connection and reads the battery afresh.
 
 ## Install
 

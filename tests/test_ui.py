@@ -282,8 +282,10 @@ def test_mouse_is_left_alone_while_minimized(window):
     w.showMinimized()
     assert tick() == 0
     t.values[0, 0x39] = [4]  # a swap in the meantime shows up once you're back
+    t.values[7, 0] = [0, 255]
     w.showNormal()
-    wait(lambda: not w._out_of_sight())
+    wait(lambda: not w._out_of_sight() and not w.checking_battery)
+    assert w.battery.text() == "100%"
     assert tick() == 1 and w.buttons.attached == 6
 
 
@@ -413,3 +415,108 @@ def test_kde_osd_unavailable(window, monkeypatch):
     monkeypatch.setattr(window, "_plasma_osd", lambda text: False)
     window._show_dpi_popup(window.state.dpi)
     assert window.popup.isVisible() and window.popup.text() == "DPI 1,600"
+
+
+def test_battery_status_when_visible_and_in_tray(window):
+    from hydra_control import tray
+    window.tray = tray.create(window)
+    w, t = window, window.transport
+    w.dpi_timer.stop()
+    w.settings_button.click()
+    t.values[7, 0] = [0, 128]
+    t.values[7, 4] = [0, 1]
+    w.battery_due = 0
+    w._tick()
+    wait(lambda: not w.checking_battery)
+    assert w.battery.text() == "50% charging"
+    assert w.settings.rows["Battery"][1].text() == "50% · Charging"
+    last = w.settings.rows["Battery last read"][1].text()
+    assert last and last in w.battery.toolTip()
+    assert last in w.tray.toolTip() and "50% charging" in w.tray.toolTip()
+    t.asleep = True
+    w._check_battery()
+    wait(lambda: not w.checking_battery)
+    assert w.state.battery is None and w.battery.text() == "—"
+    assert w.state.battery_checked == last
+    w.settings.close()
+    w.hide()
+    t.asleep = False
+    t.values[7, 0] = [0, 51]
+    t.values[7, 4] = [0, 0]
+    w.battery_due = 0
+    w._check_dpi()
+    wait(lambda: not w.reading_dpi and not w.checking_battery)
+    assert w.state.battery == 20 and w.state.charging is False
+
+
+def test_usb_swaps_visible_hidden_and_quit(tmp_path, monkeypatch):
+    from hydra_control import mouse, window
+    from hydra_control.demo import DemoTransport
+
+    app()
+    dev = tmp_path / "dev"
+    dev.mkdir()
+    receiver, cable = dev / "receiver", dev / "cable"
+    receiver.touch()
+    devices = {}
+
+    def candidates():
+        return [(path, mode) for path, mode in ((cable, "Cable"), (receiver, "Wireless")) if path.exists()]
+
+    def open_transport(path, connection):
+        t = DemoTransport()
+        t.connection = connection
+        t.values[7, 0] = [0, 255 if path == cable else 102]
+        t.values[7, 4] = [0, 0]  # A full wired mouse need not be charging.
+        t.closed = False
+        t.close = lambda: setattr(t, "closed", True)
+        devices[path] = t
+        return t
+
+    class FastMouse(mouse.Mouse):
+        def __init__(self, transport):
+            super().__init__(transport, sleep=lambda _: None)
+
+    monkeypatch.setattr(mouse, "find_nodes", candidates)
+    monkeypatch.setattr(mouse, "HidrawTransport", open_transport)
+    monkeypatch.setattr(window, "find_event_node", lambda connection: None)
+    monkeypatch.setattr(window, "device_snapshot", lambda: tuple((c, p) for p, c in candidates()))
+
+    def start():
+        w = MainWindow(FastMouse.open, watch_devices=True)
+        w.usb.removePath("/dev")
+        assert w.usb.addPath(str(dev))
+        w.show()
+        settle(w)
+        return w
+
+    w = start()
+    try:
+        assert w.info.text() == "Wireless (2.4 GHz)" and w.battery.text() == "40%"
+        w.pointer.cells[0][2].setValue(500)
+        w.settings_button.click()
+        cable.touch()
+        wait(lambda: w.info.text() == "Wired (USB)")
+        assert devices[receiver].closed and w.battery.text() == "100%"
+        assert w.settings.rows["Connection"][1].text() == "Wired (USB)"
+        assert w.pointer.apply.isEnabled() and w.pointer.stages[0] == (500, 500)
+        w.settings.close()
+        w.set_background_dpi(False)
+        w.hide()
+        cable.unlink()
+        wait(lambda: w.state.connection == "Wireless")
+        assert devices[cable].closed and w.state.battery == 40 and not w.isVisible()
+        receiver.unlink()
+        wait(lambda: not w.connected)
+        receiver.touch()
+        wait(lambda: w.connected)
+        assert not w.isVisible() and not w.dpi_timer.isActive()
+    finally:
+        w.close()
+    cable.touch()
+    assert not w.worker.isRunning()
+    w = start()
+    try:
+        assert w.state.connection == "Cable"
+    finally:
+        w.close()

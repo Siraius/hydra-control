@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QVBoxLayout
 
 from . import __version__
+from .transport import connection_name
 from .widgets import button, label
 
 
@@ -10,16 +11,18 @@ def diagnostics(s):
     missing = "Not reported"
     if s is None:
         return {"Connection": "Disconnected"}
-    battery = missing if s.battery is None else f"{s.battery}%" + (" · Charging" if s.charging else "")
+    charging = {True: "Charging", False: "Not charging", None: "Charging status unknown"}
+    battery = missing if s.battery is None else f"{s.battery}% · {charging[s.charging]}"
     dpi = missing
     if s.dpi:
         x, y = s.dpi.stages[s.dpi.active]
         value = f"{x:,}" if x == y else f"{x:,} × {y:,}"
         dpi = f"{value}  ·  Stage {s.dpi.active + 1} of {len(s.dpi.stages)}"
     return {
-        "Connection": s.connection,
+        "Connection": connection_name(s.connection),
         "Firmware": s.firmware or missing,
         "Battery": battery,
+        "Battery last read": s.battery_checked or missing,
         "Side plate": {None: missing, 0: "Detached"}.get(s.plate, f"{s.plate} buttons"),
         "Active DPI": dpi,
         "Polling rate": f"{s.poll_rate:,} Hz" if s.poll_rate else missing,

@@ -68,3 +68,13 @@ def find_event_node(connection, sys_root="/sys/class/hidraw", dev_root="/dev"):
     """The interface where the mouse announces side plate swaps, or None."""
     return next((path for _order, path, label, iface in _scan(sys_root, dev_root)
                  if label == connection and iface == 1), None)
+
+
+def device_snapshot():
+    """USB identities change on replug even when Linux reuses the hidraw number."""
+    return tuple((label, path, (Path("/sys/class/hidraw") / path.name / "device").resolve())
+                 for path, label in find_nodes())
+
+
+def connection_name(connection):
+    return {"Cable": "Wired (USB)", "Wireless": "Wireless (2.4 GHz)"}.get(connection, connection)

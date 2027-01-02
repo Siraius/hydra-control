@@ -2,8 +2,10 @@
 import os
 import queue
 import sys
+import time
 
-from PySide6.QtCore import QObject, QProcess, QSize, QSocketNotifier, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import (
+    QFileSystemWatcher, QObject, QProcess, QSize, QSocketNotifier, Qt, QThread, QTimer, Signal)
 from PySide6.QtGui import QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
@@ -15,7 +17,7 @@ from .mouse import HYPERSHIFT, MouseError, parse_plate_event
 from .pages import ButtonsPage, LightingPage, PointerPage, ScrollPage
 from .settings import Settings
 from .stage import button_name
-from .transport import find_event_node
+from .transport import connection_name, device_snapshot, find_event_node
 from .widgets import Battery, button, label
 
 
@@ -31,8 +33,8 @@ class Worker(QThread):
         self._jobs = queue.Queue()
         self._mouse = None
 
-    def submit(self, job, callback):
-        self._jobs.put((job, callback))
+    def submit(self, job, callback, *, reopen=False):
+        self._jobs.put((job, callback, reopen))
 
     def stop(self):
         self._jobs.put(None)
@@ -40,8 +42,10 @@ class Worker(QThread):
 
     def run(self):
         while (item := self._jobs.get()) is not None:
-            job, callback = item
+            job, callback, reopen = item
             try:
+                if reopen:
+                    self._drop()
                 if self._mouse is None:
                     self._mouse = self._open()
                 self.done.emit(callback, job(self._mouse))
@@ -49,6 +53,8 @@ class Worker(QThread):
                 self._drop()
                 self.failed.emit(f"Lost the connection to the mouse ({e.strerror or e}).", True)
             except MouseError as e:
+                if reopen:
+                    self._drop()
                 self.failed.emit(str(e), self._mouse is None)
             except Exception as e:  # keep the thread alive and show the problem
                 self.failed.emit(f"Unexpected error: {e!r}", False)
@@ -103,7 +109,7 @@ class PlateWatcher(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, open_mouse, backup_path=None, saved=None):
+    def __init__(self, open_mouse, backup_path=None, saved=None, *, watch_devices=False):
         super().__init__()
         self.library = saved or library.Library()
         self.state = None
@@ -175,7 +181,16 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self, interval=5000)
         self.timer.timeout.connect(self._tick)
         self.background_dpi = True
-        self.ticks = 0
+        self.battery_due = 0
+        self.checking_battery = False
+        self.devices = None
+        self.rescan = QTimer(self, singleShot=True)
+        self.rescan.timeout.connect(self._check_devices)
+        if watch_devices:
+            # Watch /dev rather than sysfs, which does not reliably send inotify events.
+            self.usb = QFileSystemWatcher(["/dev"], self)
+            self.usb.directoryChanged.connect(self._device_event)
+            self.devices = device_snapshot()
         # Often enough that a press of a DPI button shows up straight away.
         self.reading_dpi = False
         self.dpi_timer = QTimer(self, interval=1000)
@@ -349,11 +364,11 @@ class MainWindow(QMainWindow):
             QApplication.quit()
 
     # Talking to the mouse
-    def _submit(self, job, callback):
+    def _submit(self, job, callback, *, reopen=False):
         self.busy = True
         self.refresh_button.setEnabled(False)
         self.retry.setEnabled(False)
-        self.worker.submit(job, callback)
+        self.worker.submit(job, callback, reopen=reopen)
 
     def _idle(self):
         self.busy = False
@@ -365,7 +380,7 @@ class MainWindow(QMainWindow):
         if self.settings.isVisible():
             self.settings.show_state(self.state if self.connected else None)
 
-    def refresh(self):
+    def refresh(self, *, reopen=False):
         if not self.connected:
             self._set_connected(False)
         path = self.backup_path
@@ -379,7 +394,7 @@ class MainWindow(QMainWindow):
             self._show(result[0])
             if result[1]:
                 self._notify("Saved a copy of your mouse's settings")
-        self._submit(job, finished)
+        self._submit(job, finished, reopen=reopen)
 
     def set_background_dpi(self, enabled):
         self.background_dpi = enabled
@@ -388,6 +403,10 @@ class MainWindow(QMainWindow):
     def showEvent(self, event):
         super().showEvent(event)
         self._sync_timers()
+        if self.devices is not None and not self.busy:
+            self._check_devices()
+        if self.connected:
+            self._check_battery()
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -471,16 +490,86 @@ class MainWindow(QMainWindow):
         handle = self.windowHandle()
         return not self.isVisible() or self.isMinimized() or (bool(handle) and not handle.isExposed())
 
+    def _device_event(self, _path):
+        # Give udev time to grant access and coalesce the mouse's USB interfaces.
+        if not self.quitting and (not self.rescan.isActive() or self.rescan.remainingTime() > 350):
+            self.rescan.start(350)
+
+    def _check_devices(self):
+        """Rebind only on relevant USB changes, including while hidden in the tray."""
+        if self.quitting or self.devices is None:
+            return
+        if self.busy:
+            self.rescan.start(500)
+            return
+        nodes = device_snapshot()
+        if self.connected and nodes == self.devices and nodes and nodes[0][0] == self.state.connection:
+            return
+        self.devices = nodes
+        if not nodes and not self.connected:
+            return
+        self.watcher.stop()
+        self.plate_events += 1
+        if self.state is None:
+            self.refresh(reopen=True)
+            return
+
+        # A cable swap should not replace unsaved edits with a full settings read.
+        def status(m):
+            return (m.transport.connection, m.firmware(), m.battery(), m.optional(m.charging),
+                    m.optional(m.plate), m.optional(m.current_dpi))
+
+        def switched(result):
+            connection, firmware, battery, charging, plate, dpi = result
+            self.state.connection, self.state.firmware = connection, firmware
+            self._show_connection()
+            self._show_battery(battery, charging)
+            self._show_plate(plate)
+            if dpi is not None and dpi != self.state.dpi:
+                self.state.dpi = dpi
+                self.pointer.follow_dpi(dpi)
+                self._show_profile()
+            self._set_connected(True)
+            if self.devices and connection != self.devices[0][0]:
+                self.rescan.start(10000)
+
+        self._submit(status, switched, reopen=True)
+
     def _tick(self):
         if self.busy or self._out_of_sight():
-            return  # leave the mouse alone while nobody is looking
-        self.ticks += 1
-        if not self.connected:
-            self.refresh()
+            return
+        if self.devices is not None and not self.rescan.isActive():
+            self._check_devices()
+        elif self.devices is None and not self.connected:
+            self.refresh(reopen=True)
+        if not self.connected or self.busy:
             return
         self._check_plate()
-        if self.ticks % 12 == 0:
-            self._submit(lambda m: (m.battery(), m.charging()), lambda r: self._show_battery(*r))
+        if time.monotonic() >= self.battery_due:
+            self._check_battery()
+
+    def _check_battery(self):
+        if not self.connected or self.checking_battery or self.busy:
+            return
+        self.checking_battery = True
+
+        def read(m):
+            try:
+                return m.battery(), m.optional(m.charging)
+            except MouseError:
+                return None
+
+        def finished(result):
+            self.checking_battery = False
+            if result is None:
+                self.battery_due = time.monotonic() + 10
+                self.battery.setText("—")
+                self.battery_icon.show_level(None, False)
+                self.state.battery = self.state.charging = None
+                self._battery_tooltip()
+            else:
+                self._show_battery(*result)
+        self.worker.submit(read, finished)
 
     def _check_dpi(self):
         """Says nothing if the mouse is asleep."""
@@ -501,6 +590,8 @@ class MainWindow(QMainWindow):
         def finished(dpi):
             self.reading_dpi = False
             self.dpi_timer.setInterval(10000 if dpi is None and self._out_of_sight() else 1000)
+            if background and dpi is not None and time.monotonic() >= self.battery_due:
+                self._check_battery()
             if dpi is None or not self.connected or dpi == self.state.dpi:
                 return
             old, self.state.dpi = self.state.dpi, dpi
@@ -541,23 +632,44 @@ class MainWindow(QMainWindow):
             self._follow_plate(plate)
             self._notify(f"{plate}-button plate attached" if plate else "Side plate removed")
 
+    def _show_connection(self):
+        s = self.state
+        self.info.setText(connection_name(s.connection))
+        self.info.setToolTip(f"Naga V3 Pro, firmware {s.firmware}")
+        self.watcher.stop()
+        if path := find_event_node(s.connection):
+            self.watcher.start(path)
+
+    def _battery_tooltip(self):
+        text = f"Last battery reading: {self.state.battery_checked}"
+        if self.state.battery is None:
+            text = "Battery unavailable. " + text
+        elif self.state.charging is None:
+            text += " · Charging status unavailable"
+        else:
+            text += " · Charging" if self.state.charging else " · Not charging"
+        self.battery.setToolTip(text)
+        self.battery_icon.setToolTip(text)
+        if self.tray:
+            self.tray.setToolTip(f"Hydra Control · {self.info.text()} · {self.battery.text()}\n{text}")
+
     def _show_battery(self, percent, charging):
+        self.battery_due = time.monotonic() + 60
+        self.state.battery_checked = time.strftime("%H:%M:%S")
         self.state.battery, self.state.charging = percent, charging
         self.battery_icon.show_level(percent, charging)
         self.battery.setText(f"{percent}%" + (" charging" if charging else ""))
+        self._battery_tooltip()
 
     def _show(self, s):
         if self.connected:
             self._dpi_changed(self.state.dpi, s.dpi)
         self.state = s
         self.library.on_mouse = {actions.macro_id(a) for a in s.buttons.values()} - {None}
-        self.info.setText(s.connection)
-        self.info.setToolTip(f"Naga V3 Pro, firmware {s.firmware}")
+        self._show_connection()
         self._show_battery(s.battery, s.charging)
         self.buttons.show_state(s.buttons)
         self._follow_plate(s.plate)
-        if path := find_event_node(s.connection):
-            self.watcher.start(path)
         self.pointer.show_dpi(s.dpi)
         self.pointer.show_poll(s.poll_rate)
         self.pointer.show_sleep(s.sleep_minutes)
@@ -567,6 +679,8 @@ class MainWindow(QMainWindow):
         self._show_profile()
         self._remember()
         self._set_connected(True)
+        if self.devices and s.connection != self.devices[0][0]:
+            self.rescan.start(10000)
 
     def _remember(self):
         """Note what the click-to-apply controls show while it matches the mouse."""
@@ -579,9 +693,14 @@ class MainWindow(QMainWindow):
     def _failed(self, message, lost):
         self.reading_dpi = False
         if lost or not self.connected:
+            self.checking_battery = False
+            if self.devices is not None and not self.quitting:
+                self.rescan.start(1500 if self.connected else 10000)
             self.watcher.stop()
             self._set_connected(False)
             self.settings.show_state(None)
+            if self.tray:
+                self.tray.setToolTip("Hydra Control · Disconnected")
             self.welcome_title.setText("Your mouse isn't connected")
             self.welcome_text.setText(message)
         else:
@@ -834,6 +953,7 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         self.dpi_timer.stop()
         self.quitting = True
+        self.rescan.stop()
         self.popup.close()
         self.watcher.stop()
         self.worker.stop()

@@ -5,6 +5,7 @@ import sys
 
 from . import __version__, actions, backup, storage
 from .demo import DemoTransport
+from .transport import connection_name
 from .mouse import HYPERSHIFT, PLATE_2, PLATE_6, PLATE_12, TOP, Mouse, MouseError
 
 
@@ -15,7 +16,7 @@ def print_status(open_mouse):
     except (MouseError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
-    print(f"Naga V3 Pro via {s.connection}, firmware {s.firmware}, "
+    print(f"Naga V3 Pro via {connection_name(s.connection)}, firmware {s.firmware}, "
           f"battery {s.battery}%{' charging' if s.charging else ''}")
     plates = {None: "not reported", 0: "none attached"}
     print(f"side plate: {plates.get(s.plate, f'{s.plate} buttons')}")
@@ -67,7 +68,8 @@ def main():
         storage.finish_upgrade()
     theme.apply(app)
     path = None if args.demo else backup.default_path()
-    window = MainWindow(open_mouse, path, Library(path and storage.CONFIG / "library.json"))
+    window = MainWindow(open_mouse, path, Library(path and storage.CONFIG / "library.json"),
+                        watch_devices=not args.demo)
     if not args.demo and (folder := update_folder()):
         window.use_updater(Updater(folder, storage.LOGS / "update.log", window))
     if not args.demo:
