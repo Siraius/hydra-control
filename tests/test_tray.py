@@ -150,3 +150,27 @@ def test_close_waits_for_write_and_handles_lost_mouse(window):
     w.reveal()
     assert w.welcome_text.text() == "Cable removed"
     w.quit()
+
+
+def test_plate_popup_without_editor(window, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    w = window
+    messages = []
+    w._store_profile("Gaming")
+    w.tray = tray.create(w)
+    w.tray.show()
+    w.set_background_dpi(False)
+    w.close()
+    wait(lambda: w.pages is None)
+    monkeypatch.setattr(QApplication, "platformName", lambda: "wayland")
+    monkeypatch.setattr(w, "_plasma_osd", lambda text: messages.append(text) or True)
+    w.transport.sent.clear()
+    w._show_plate(None, announce=False)
+    w._show_plate(12, announce=False)
+    for plate in (12, 0, 0, 6, 6, 2, 12):
+        w.watcher.swapped.emit(plate)
+    assert messages == ["Side plate removed · Gaming", "6-button plate attached · Gaming",
+                        "2-button plate attached · Gaming", "12-button plate attached · Gaming"]
+    assert w.pages is None and not w.transport.sent
+    w.quit()

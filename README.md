@@ -99,12 +99,15 @@ Launching Hydra again opens the existing instance.
 
 A brief popup shows the DPI and active profile when you change DPI in the app or
 with the mouse buttons. With no active profile, the popup shows only the DPI.
-On KDE Plasma Wayland, Hydra Control asks Plasma to display a mouse icon and the DPI
+Attaching or removing a side plate uses the same popup, for example
+**6-button plate attached · Gaming**. Selecting a layout in the editor stays silent.
+On KDE Plasma Wayland, Hydra Control asks Plasma to display a mouse icon and the message
 through its native on-screen display. Plasma controls the position, theme and duration.
 If the service is unavailable, Hydra Control falls back to its own popup on KDE.
 Use **Settings → Test DPI popup** to preview the current reading without changing the mouse.
 
 In the tray, Hydra Control checks live DPI once a second and pauses routine plate checks.
+Mouse-reported plate changes still trigger the popup without extra polling.
 Rapid presses between checks can appear as one change. If the mouse stops answering,
 checks slow to once every ten seconds. Uncheck **Monitor DPI in background** in the tray menu
 to pause DPI checks too while hidden or minimized for this session.

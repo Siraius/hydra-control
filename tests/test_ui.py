@@ -196,7 +196,8 @@ def test_plate_is_followed(window, tmp_path):
     fd = os.open(fifo, os.O_WRONLY)
     os.write(fd, bytes([5, 0x0E, 4]))
     wait(lambda: page.attached == 6)
-    assert page.stage.plate == 6 == page.plate.value() and "6-button" in w.toast.text()
+    assert page.stage.plate == 6 == page.plate.value()
+    assert w.popup.isVisible() and w.popup.text() == "6-button plate attached"
     assert w.lighting.stage.plate == 6
     # Looking at another plate offers the way back.
     page.plate.buttons[2].click()
@@ -210,9 +211,11 @@ def test_plate_is_followed(window, tmp_path):
     t.values[0, 0x39] = [1]
     w._check_plate()
     wait(lambda: page.attached == 2)
+    assert w.popup.text() == "2-button plate attached"
     t.values[0, 0x39] = [0]
     w._check_plate()
     wait(lambda: page.attached == 0)
+    assert w.popup.text() == "Side plate removed"
     assert page.plate_note.text() == "No plate attached" and page.stage.plate == 2
 
 

@@ -593,7 +593,9 @@ class MainWindow(QMainWindow):
     def _show_dpi_popup(self, dpi):
         x, y = dpi.stages[dpi.active]
         value = f"{x:,}" if x == y else f"{x:,} × {y:,}"
-        text = f"DPI {value}"
+        self._show_mouse_popup(f"DPI {value}")
+
+    def _show_mouse_popup(self, text):
         if self.library.active:
             text += f" · {self.library.active}"
         platform = QApplication.platformName()
@@ -688,7 +690,7 @@ class MainWindow(QMainWindow):
             self.state.connection, self.state.firmware = connection, firmware
             self._show_connection()
             self._show_battery(battery, charging)
-            self._show_plate(plate)
+            self._show_plate(plate, announce=False)
             if dpi is not None and dpi != self.state.dpi:
                 self.state.dpi = dpi
                 self.follow_dpi(dpi)
@@ -829,11 +831,13 @@ class MainWindow(QMainWindow):
         if plate:
             self.lighting.stage.set_plate(plate)
 
-    def _show_plate(self, plate):
+    def _show_plate(self, plate, *, announce=True):
+        previous = self.state.plate
         self.state.plate = plate
         if self.pages is not None and plate != self.buttons.attached:
             self._follow_plate(plate)
-            self._notify(f"{plate}-button plate attached" if plate else "Side plate removed")
+        if announce and plate is not None and plate != previous:
+            self._show_mouse_popup(f"{plate}-button plate attached" if plate else "Side plate removed")
 
     def _show_connection(self):
         self.last_error = ""
