@@ -588,3 +588,14 @@ def test_sleep_and_wake_without_dpi_monitor(window):
     w._battery_timeout()
     wait(lambda: not w.checking_battery)
     assert w.state.battery == 78 and not w.mouse_asleep and not w.dpi_timer.isActive()
+
+
+def test_profile_dpi_preview_and_button(window):
+    window._store_profile("Work & <Play>")
+    window.settings.test_dpi.click()
+    assert window.popup.text() == "DPI 1,600 · Work & <Play>"
+    assert window.popup.textFormat() == Qt.PlainText
+    press_dpi_button(window.transport, 3200)
+    window._check_dpi()
+    wait(lambda: not window.reading_dpi)
+    assert window.popup.text() == "DPI 3,200 · Work & <Play>"

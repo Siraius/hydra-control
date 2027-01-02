@@ -97,7 +97,8 @@ To start directly in the tray without creating the editor, run
 If the desktop has no tray, Hydra opens its window so you can still reach the controls.
 Launching Hydra again opens the existing instance.
 
-A brief popup shows the active DPI when you change it in the app or with the mouse buttons.
+A brief popup shows the DPI and active profile when you change DPI in the app or
+with the mouse buttons. With no active profile, the popup shows only the DPI.
 On KDE Plasma Wayland, Hydra Control asks Plasma to display a mouse icon and the DPI
 through its native on-screen display. Plasma controls the position, theme and duration.
 If the service is unavailable, Hydra Control falls back to its own popup on KDE.

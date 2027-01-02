@@ -235,3 +235,25 @@ def test_failed_save_prevents_mouse_changes(window, monkeypatch):
     evaluate(w)
     assert not w.library.return_to and w.state.poll_rate == 1000
     assert w.transport.values[0, 5] == [1]
+
+
+def test_dpi_popup_follows_automatic_profile_in_tray(window, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from hydra_control import tray
+
+    w = window
+    setup_rules(w)
+    w.library.profiles["Gaming"]["dpi"]["active"] = 1
+    messages = []
+    monkeypatch.setattr(QApplication, "platformName", lambda: "wayland")
+    monkeypatch.setattr(w, "_plasma_osd", lambda text: messages.append(text) or True)
+    w.tray = tray.create(w)
+    w.tray.show()
+    w.close()
+    wait(lambda: w.pages is None)
+    evaluate(w)
+    w.auto.watch.opened.clear()
+    evaluate(w)
+    assert messages == ["DPI 800 · Gaming", "DPI 1,600 · Desktop"]
+    assert w.pages is None
+    w.quit()

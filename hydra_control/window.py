@@ -174,6 +174,7 @@ class MainWindow(QMainWindow):
         self.dpi_timer.timeout.connect(self._check_dpi)
         self.popup = QLabel(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
                             Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
+        self.popup.setTextFormat(Qt.PlainText)
         self.popup.setAttribute(Qt.WA_ShowWithoutActivating)
         self.popup.setStyleSheet(f"background: {theme.PANEL}; color: {theme.TEXT}; "
                                  f"border-left: 4px solid {theme.ACCENT}; padding: 12px 22px; "
@@ -581,6 +582,8 @@ class MainWindow(QMainWindow):
         x, y = dpi.stages[dpi.active]
         value = f"{x:,}" if x == y else f"{x:,} × {y:,}"
         text = f"DPI {value}"
+        if self.library.active:
+            text += f" · {self.library.active}"
         platform = QApplication.platformName()
         if platform.startswith("wayland") or (
                 platform == "xcb" and os.getenv("XDG_SESSION_TYPE") == "wayland"):
