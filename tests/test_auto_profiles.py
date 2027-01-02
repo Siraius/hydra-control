@@ -257,3 +257,16 @@ def test_dpi_popup_follows_automatic_profile_in_tray(window, monkeypatch):
     assert messages == ["DPI 800 · Gaming", "DPI 1,600 · Desktop"]
     assert w.pages is None
     w.quit()
+
+
+def test_reconnected_mouse_settings_restored_after_game(window):
+    w = window
+    setup_rules(w)
+    w.transport.values[0, 5] = [8]  # 125 Hz while disconnected
+    w.settings_stale = True
+    evaluate(w)
+    wait(lambda: w.library.active == "Gaming" and not w.busy)
+    assert w.library.return_to["settings"]["poll_rate"] == 125
+    w.auto.watch.opened.clear()
+    evaluate(w)
+    assert w.state.poll_rate == 125 and w.transport.values[0, 5] == [8]

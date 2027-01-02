@@ -47,11 +47,11 @@ def profile_macros(profile):
     return {i for i in ids if i is not None}
 
 
-def store_macro(mouse, macro):
+def store_macro(mouse, macro, reserved=()):
     """Make sure the mouse holds this macro. Runs with the other mouse commands, in order,
     so two uses in a row can't store it twice."""
     data = macros.encode(macro.steps)
-    macro.id = mouse.put_macro(macro.id, data, macro.stored is not None)
+    macro.id = mouse.put_macro(macro.id, data, macro.stored is not None, reserved)
     macro.stored = data.hex()
 
 
@@ -103,6 +103,10 @@ class Library:
                 for p in data["profiles"].values():
                     profile_macros(p)
                 self.profiles, self.active = data["profiles"], data["active"]
+                if self.active is not None and (
+                        not isinstance(self.active, str) or self.active not in self.profiles):
+                    self.active = None
+                    self.problem = "The active profile is missing. Select another saved profile."
                 self.macros = {m.id: m for m in macros}
                 links = data.get("links", {})
                 if isinstance(links, dict):

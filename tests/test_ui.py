@@ -458,6 +458,7 @@ def test_usb_swaps_visible_hidden_and_quit(tmp_path, monkeypatch):
     receiver, cable = dev / "receiver", dev / "cable"
     receiver.touch()
     devices = {}
+    receiver_rate = 1
 
     def candidates():
         return [(path, mode) for path, mode in ((cable, "Cable"), (receiver, "Wireless")) if path.exists()]
@@ -465,6 +466,8 @@ def test_usb_swaps_visible_hidden_and_quit(tmp_path, monkeypatch):
     def open_transport(path, connection):
         t = DemoTransport()
         t.connection = connection
+        if path == receiver:
+            t.values[0, 5] = [receiver_rate]
         t.values[7, 0] = [0, 255 if path == cable else 102]
         t.values[7, 4] = [0, 0]  # A full wired mouse need not be charging.
         t.closed = False
@@ -500,6 +503,7 @@ def test_usb_swaps_visible_hidden_and_quit(tmp_path, monkeypatch):
         assert w.settings.rows["Connection"][1].text() == "Wired (USB)"
         assert w.pointer.apply.isEnabled() and w.pointer.stages[0] == (500, 500)
         w.settings.close()
+        w._store_profile("Desktop")
         w.set_background_dpi(False)
         w.hide()
         cable.unlink()
@@ -507,9 +511,14 @@ def test_usb_swaps_visible_hidden_and_quit(tmp_path, monkeypatch):
         assert devices[cable].closed and w.state.battery == 40 and not w.isVisible()
         receiver.unlink()
         wait(lambda: not w.connected)
+        receiver_rate = 2
         receiver.touch()
         wait(lambda: w.connected)
         assert not w.isVisible() and not w.dpi_timer.isActive()
+        w.reveal()
+        w._use_profile("Desktop")
+        settle(w)
+        assert devices[receiver].values[0, 5] == [1]
     finally:
         w.close()
     cable.touch()
@@ -625,12 +634,16 @@ def test_manual_profile_shows_selection_before_mouse_confirms(window, monkeypatc
         w.profile.menu().actions()[1].trigger()
         assert w.profile.text() == "Gaming"
         wait(started.is_set)
+        w._plate_event(6)
+        w._show_battery(30, False)
         assert w.library.active == "Desktop" and not w.pages.isEnabled()
     finally:
         release.set()
     settle(w)
     assert w.library.active == "Gaming" and w.pages.isEnabled()
     assert not full_reads
+    assert w.state.plate == w.buttons.attached == 6
+    assert w.state.battery == 30
     assert w.pointer.poll.value() == 500
     assert w.worker._mouse.current_dpi() == w.state.dpi
 

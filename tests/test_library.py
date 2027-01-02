@@ -149,3 +149,13 @@ def test_asleep_is_not_mistaken_for_missing(mouse):
     mouse.transport.asleep = True
     with pytest.raises(MouseAsleep):
         mouse.macro_length(FIRST_ID)
+
+
+def test_missing_active_profile_keeps_valid_profiles(tmp_path):
+    lib = Library(tmp_path / "library.json")
+    lib.profiles["Desktop"] = {"buttons": {}}
+    lib.active = "Deleted"
+    lib.save()
+    loaded = Library(lib.path)
+    assert loaded.active is None and loaded.profiles == lib.profiles
+    assert loaded.problem

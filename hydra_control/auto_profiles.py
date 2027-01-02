@@ -330,6 +330,11 @@ class AutomaticProfiles(QObject):
                 or (w.profile is not None and w.profile.menu().isVisible())):
             self.timer.start(3000)
             return
+        if w.settings_stale:
+            # Snapshot the reconnected mouse before saving the return profile.
+            # A successful refresh schedules another evaluation.
+            w.refresh()
+            return
         if not checked and w.state.dpi:
             # The physical button works even with tray DPI monitoring disabled.
             # Sample once before saving or comparing the active stage.

@@ -125,6 +125,7 @@ class MainWindow(QMainWindow):
         self.backup_path = backup_path  # None (demo mode) keeps no backup file
         self.connected = False
         self.pending_profile = None
+        self.settings_stale = False
         self.busy = False
         self._restore_shown = []
         self.tray = self.server = None
@@ -682,6 +683,8 @@ class MainWindow(QMainWindow):
 
         def switched(result):
             connection, firmware, battery, charging, plate, dpi = result
+            # This lightweight probe preserves drafts but cannot confirm mappings.
+            self.settings_stale = True
             self.state.connection, self.state.firmware = connection, firmware
             self._show_connection()
             self._show_battery(battery, charging)
@@ -872,6 +875,12 @@ class MainWindow(QMainWindow):
     def _show(self, s, *, profile_only=False):
         if self.connected:
             self._dpi_changed(self.state.dpi, s.dpi)
+        if profile_only:
+            # Plate events and battery callbacks can arrive during a slow write.
+            s.plate = self.state.plate
+            s.battery, s.charging = self.state.battery, self.state.charging
+            s.battery_checked = self.state.battery_checked
+        self.settings_stale = False
         self.state = s
         self.library.on_mouse = {actions.macro_id(a) for a in s.buttons.values()} - {None}
         if not profile_only:
@@ -970,6 +979,7 @@ class MainWindow(QMainWindow):
         def show(result):
             self.state.buttons.update(result[0])
             self.buttons.show_state(result[0])
+            self.state.macro_memory = result[1]
             self.macros.show_memory(result[1])
         self._write(job, show, message)
 
@@ -994,7 +1004,8 @@ class MainWindow(QMainWindow):
 
     def _store_macro(self, mouse, macro):
         """Runs on the mouse thread; noted at once, even if a later step fails."""
-        library.store_macro(mouse, macro)
+        reserved = {m.id for m in self.library.macros.values() if m is not macro}
+        library.store_macro(mouse, macro, reserved)
         self.worker.done.emit(self._macros_written, None)
 
     def _macros_written(self, _=None):
@@ -1026,7 +1037,7 @@ class MainWindow(QMainWindow):
             return
 
         self._write(lambda m: (self._store_macro(m, macro), m.optional(m.macro_memory))[1],
-                    self.macros.show_memory, "Macro updated on the mouse")
+                    self.macros.show_memory, "Macro updated on the mouse", "macro_memory")
 
     def _delete_macro(self, macro):
         from .stage import button_name
@@ -1139,7 +1150,7 @@ class MainWindow(QMainWindow):
         profile = self.library.return_to["settings"] if restore else self.library.profiles[name]
         path = self.backup_path
         cached = self.state
-        refresh_first = self.busy
+        refresh_first = self.busy or self.settings_stale
         if not automatic:
             self.pending_profile = name
             self.set_switching(True)

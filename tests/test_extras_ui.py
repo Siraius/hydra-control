@@ -289,3 +289,16 @@ def test_no_changes_without_a_copy_of_the_original(window):
     settle(w)
     assert not w.connected and "Nothing was changed" in w.welcome_text.text()
     assert path.read_text() == "damaged"
+
+
+def test_macro_collision_preserves_other_local_macro(window):
+    w = window
+    first = make_macro(w)
+    other = make_macro(w, "V")
+    w.transport.macros[first.id] = bytearray(b"external")
+    give_macro(w, 0x41, first)
+    settle(w)
+    assert first.id != other.id
+    assert w.library.macros == {first.id: first, other.id: other}
+    assert w.transport.macros[library.FIRST_ID] == b"external"
+    assert w.state.macro_memory[0] == w.transport.MEMORY - w.transport.used

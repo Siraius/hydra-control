@@ -346,14 +346,15 @@ class Mouse:
             data += bytes(self.query(0x06, 0x89, 7 + n, args, echo=6)[7:7 + n])
         return data
 
-    def put_macro(self, macro_id, data, owned):
+    def put_macro(self, macro_id, data, owned, reserved=()):
         """Store a macro and return its id.
 
         Only an `owned` id, one this app wrote before, may be replaced. Otherwise the
         next free id is used, so macros made by other software are left alone.
         """
         if not owned:
-            while self.macro_length(macro_id) is not None:
+            # A free slot on the mouse may belong to a different local macro.
+            while macro_id in reserved or self.macro_length(macro_id) is not None:
                 macro_id += 1
         present = self.macro_length(macro_id) is not None
         if present and self.macro(macro_id) == data:
