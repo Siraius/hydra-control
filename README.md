@@ -270,14 +270,14 @@ follow stable releases. A development session run directly from source never aut
 
 ## Versioning
 
-Hydra Control follows [Semantic Versioning](https://semver.org/) with three numbers,
-`MAJOR.MINOR.PATCH`. Compatibility covers saved profiles and backups, the command line,
-and the supported installation and update paths.
+Hydra Control uses `MAJOR.MINOR.PATCH`. Choose the increment based on the impact
+of the change for users. Compatibility covers saved profiles and backups, the command
+line, and the supported installation and update paths.
 
 | Change | Next version | Example |
 |---|---|---|
-| Compatible fix or performance improvement | Increment PATCH | `0.8.0` → `0.8.1` |
-| New feature or automatic data migration | Increment MINOR and reset PATCH | `0.8.1` → `0.9.0` |
+| Fixes, performance improvements, UI refinements or small additions such as showing the profile in the DPI popup | Increment PATCH | `0.12.1` → `0.12.2` |
+| Substantial features such as automatic profile switching, major redesigns or significant data migrations | Increment MINOR and reset PATCH | `0.12.2` → `0.13.0` |
 | Breaking change after 1.0 | Increment MAJOR and reset MINOR and PATCH | `1.3.2` → `2.0.0` |
 
 During initial development, breaking changes increment MINOR and require migration notes.
