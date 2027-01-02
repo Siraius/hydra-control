@@ -7,21 +7,19 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 UPDATED = 10
 _MESSAGES = {
-    11: "An update is waiting. {folder} has changes of your own, so it wasn't installed.",
-    12: "A new version failed its tests, so you still have the working one.",
+    12: "The update failed its startup check. Your current installation was kept.",
+    16: "Another update is in progress.",
     13: "An update needs your password. Run: bash {folder}/update.sh",
     14: "GitHub refused the update check. Details: {log}",
     15: "",  # offline: nothing worth interrupting for
 }
 
 
-def source_folder(installed=Path(__file__).parents[1]):
-    """The project folder this copy was installed from, if it can still be updated."""
-    try:
-        folder = Path((installed / "source").read_text().rstrip("\n"))
-    except OSError:
-        return None
-    return folder if (folder / ".git").exists() and (folder / "update.sh").exists() else None
+def update_folder(installed=Path(__file__).parents[1]):
+    """Only installed copies have a version marker and bundled update tools."""
+    if all((installed / name).is_file() for name in ("version", "update.sh", "release.py")):
+        return installed
+    return None
 
 
 class Updater(QObject):

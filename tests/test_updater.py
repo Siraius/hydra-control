@@ -1,7 +1,7 @@
 import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
-from hydra_control.updater import Updater, source_folder
+from hydra_control.updater import Updater, update_folder
 from test_ui import app, wait
 
 
@@ -12,7 +12,7 @@ def script(folder, body):
 
 
 @pytest.mark.parametrize("code, said", [
-    (0, None), (15, None), (10, "updated"), (11, "changes of your own"), (12, "failed its tests"),
+    (0, None), (15, None), (10, "updated"), (16, "in progress"), (12, "startup check"),
     (13, "password"), (14, "GitHub refused"), (1, "Details")])
 def test_outcomes(tmp_path, code, said):
     app()
@@ -46,13 +46,13 @@ def test_restart_button(window, monkeypatch):
     assert started and not window.isVisible() and window.worker.isFinished()
 
 
-def test_source_folder(tmp_path):
-    assert source_folder(tmp_path) is None  # a copy that wasn't installed from a clone
-    project = script(tmp_path / "p", "")
-    (tmp_path / "source").write_text(f"{project}\n")
-    assert source_folder(tmp_path) is None
-    (project / ".git").mkdir()
-    assert source_folder(tmp_path) == project
+def test_update_folder(tmp_path):
+    assert update_folder(tmp_path) is None
+    script(tmp_path, "")
+    (tmp_path / "release.py").touch()
+    assert update_folder(tmp_path) is None
+    (tmp_path / "version").write_text("0.7.0")
+    assert update_folder(tmp_path) == tmp_path
 
 
 @pytest.mark.parametrize("code, result", [(0, "No pending"), (15, "Unable to reach"), (10, "installed")])

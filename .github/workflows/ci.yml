@@ -2,6 +2,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
   schedule:
@@ -34,15 +35,22 @@ jobs:
     steps:
       - name: Prepare a normal user, without the app's dependencies
         run: |
-          pacman -Syu --noconfirm --needed git sudo
+          pacman -Syu --noconfirm --needed git sudo python
           useradd -m user
           echo "user ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/user
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - run: chown -R user .
-      - name: Install with the one-line installer
-        run: sudo -u user -H env HYDRA_SOURCE="$PWD" bash -c 'bash < get.sh'
+      - name: Build and install the release archive
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            python3 build_release.py "$GITHUB_REF_NAME"
+          else
+            python3 build_release.py
+          fi
+          python3 -c 'import release as r; p=r.Path("dist"); p.mkdir(); r.unpack(r.Path(r.ASSET).read_bytes(), p, r.installed(r.Path(".")))'
+          sudo -u user -H bash dist/install.sh
       - name: Start the installed app
         run: |
           sudo -u user -H sh -c '
@@ -50,6 +58,7 @@ jobs:
             cd
             .local/bin/hydra-control --version
             .local/bin/hydra-control --demo --status'
+      - run: pacman -S --noconfirm --needed python-pytest
       - name: Run the tests
         run: sudo -u user -H env QT_QPA_PLATFORM=offscreen python3 -m pytest -q
       - name: Uninstall
@@ -57,7 +66,29 @@ jobs:
           sudo -u user -H sh -c '
             set -e
             cd
-            bash .local/share/hydra-control-source/uninstall.sh
+            bash .local/share/hydra-control/uninstall.sh
             test ! -e .local/share/hydra-control
             test ! -e .local/share/hydra-control-source
             test ! -e .local/bin/hydra-control'
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        with:
+          name: tested-release
+          path: hydra-control.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [lint, arch]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tested-release
+      - name: Publish tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" hydra-control.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

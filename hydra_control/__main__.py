@@ -50,7 +50,7 @@ def main():
         return 1
     from . import theme, tray
     from .library import Library
-    from .updater import Updater, source_folder
+    from .updater import Updater, update_folder
     from .window import MainWindow
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Hydra Control")
@@ -60,7 +60,7 @@ def main():
     theme.apply(app)
     path = None if args.demo else backup.default_path()
     window = MainWindow(open_mouse, path, Library(path and path.with_name("library.json")))
-    if not args.demo and (folder := source_folder()):
+    if not args.demo and (folder := update_folder()):
         window.use_updater(Updater(folder, path.with_name("update.log"), window))
     if not args.demo:
         window.server = tray.listen(window)

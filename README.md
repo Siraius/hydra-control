@@ -31,8 +31,8 @@ It talks to the mouse directly, so it needs no OpenRazer driver and no backgroun
 
 Click the **Settings** gear at the top right to see the running version and the latest mouse readings.
 **Copy report** copies diagnostics to the clipboard without including profiles or macro contents.
-On installations linked to a Git checkout, **Check for updates** runs the same test and install
-process as automatic updates. Close Settings and choose **Restart to update** when prompted.
+In the installed app, **Check for updates** looks for a newer stable release and installs
+it automatically. Close Settings and choose **Restart to update** when prompted.
 
 ## Tray
 
@@ -53,45 +53,49 @@ On CachyOS or another Arch-based system, paste this into a terminal:
 curl -fsSL https://raw.githubusercontent.com/Siraius/hydra-control/main/get.sh | bash
 ```
 
-It asks for your password for two things: installing `pyside6`, `qt6-svg` and `python-pytest` if
-they're missing, and adding a udev rule that lets you use the mouse without root. Everything else
-goes into your home folder. If the app can't open the mouse, unplug its cable or receiver and
-plug it back in.
+The installer uses Python 3.11+, PySide6, Qt SVG and diffutils. It asks for your password
+to install missing packages and the mouse access rule. If the mouse is unavailable, unplug
+the cable or receiver and plug it back in. Open **Hydra Control** from the app menu or run
+`~/.local/bin/hydra-control`.
 
-Then open **Hydra Control** from your app menu, or run `~/.local/bin/hydra-control`.
-
-To remove the app, but keep your profiles, macros and mapping backup:
+To uninstall while keeping profiles, macros and mapping backups, quit the app and run
 
 ```bash
-bash ~/.local/share/hydra-control-source/uninstall.sh
+bash ~/.local/share/hydra-control/uninstall.sh
 ```
-
-To work on the code, clone the repository wherever you like and run `bash install.sh` inside it.
-The app then updates from that folder instead.
 
 ## Updates
 
-The app updates itself. When it opens, and every six hours after that, it checks GitHub for a
-new version. It tests that version on the simulated mouse, installs it only if the tests pass,
-and then shows a **Restart to update** button. Your profiles, macros and mapping backup are not touched.
+At startup and every six hours, the installed app checks GitHub Releases. Only newer stable
+versions are downloaded. The updater checks the archive against the SHA-256 digest supplied
+by the project's GitHub API over HTTPS and checks the packaged version against the tag.
+This trusts GitHub and the repository's release permissions. There is no separate signing key.
 
-Automatic updates wait while the source folder has uncommitted or unpushed changes, so your own
-edits are safe. Push them and the app installs them by itself, or test and install them right away:
-
-```bash
-bash update.sh --local
-```
-
-If an update causes trouble, switch back to the version you had before. The app then skips that
-update and waits for a newer one:
+GitHub Actions runs the test suite before publishing. Your computer checks dependencies and
+opens an offscreen window with a simulated mouse before switching versions. If the app needs
+a new package or device rule, use the manual command below so you can approve it.
+The latest automatic check is logged in `~/.config/hydra-control/update.log` by default.
 
 ```bash
-bash update.sh --undo
+bash ~/.local/share/hydra-control/update.sh
 ```
 
-To update by hand, run `bash update.sh`. These commands go in the source folder, which is
-`~/.local/share/hydra-control-source` unless you cloned it elsewhere. The result of the last
-automatic check is in `~/.config/hydra-control/update.log`.
+One previous installation stays in `~/.local/share/hydra-control.previous`. To roll back,
+quit the app, run the following command and reopen it. The updater skips the reverted version.
+Run the same command again to switch forward.
+
+```bash
+bash ~/.local/share/hydra-control/update.sh --undo
+```
+
+**Migrating from Git installs.** Run the one-line installer above to migrate directly.
+The old updater can also make the transition and may run its local tests one final time.
+After a successful upgrade, the installer tries to move the old default
+`~/.local/share/hydra-control-source` checkout to Trash if it can verify that it is clean.
+Custom locations, local edits, extra branches, stashes and untracked or ignored files are
+preserved. If Git or the desktop trash service is unavailable, the folder stays in place.
+The installed app no longer needs Git or pytest. Existing system packages are left alone.
+If you roll back to a Git-era version without its checkout, use the manual update command.
 
 ## Check the connection
 
@@ -142,8 +146,15 @@ Run the tests, which need `pytest` and use the simulated mouse:
 QT_QPA_PLATFORM=offscreen python3 -m pytest
 ```
 
-GitHub runs the same tests on a fresh Arch system for every push and once a week, including the
-one-line installer. The weekly run is there to notice when a system update breaks the app.
+To install a development checkout locally, run `bash install.sh --local`. Installed copies
+follow stable releases. A development session run directly from source never auto-updates.
+
+**Publishing.** Set `__version__` in `hydra_control/__init__.py` to a new major.minor.patch
+version. Push its matching tag (for example `v0.7.0`) to trigger publication. CI checks the
+tag, installs the runtime archive on Arch, runs the full suite and checks removal. Only when
+these checks and lint pass does the publish job upload that same ZIP to GitHub Releases.
+Pushes to main, pull requests and the weekly job test without publishing.
+For the initial transition, publish the tag before rolling the new installer out on main.
 
 | Path | Purpose |
 |---|---|
