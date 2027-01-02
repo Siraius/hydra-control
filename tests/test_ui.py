@@ -599,3 +599,56 @@ def test_profile_dpi_preview_and_button(window):
     window._check_dpi()
     wait(lambda: not window.reading_dpi)
     assert window.popup.text() == "DPI 3,200 · Work & <Play>"
+
+
+def test_manual_profile_shows_selection_before_mouse_confirms(window, monkeypatch):
+    from threading import Event
+    from hydra_control.mouse import Mouse
+
+    w = window
+    w._store_profile("Desktop")
+    w.library.profiles["Gaming"] = dict(w.library.profiles["Desktop"], poll_rate=500)
+    press_dpi_button(w.transport, 3200)
+    started, release = Event(), Event()
+    write = Mouse.set_poll_rate
+
+    def slow_write(mouse, rate):
+        started.set()
+        assert release.wait(5)
+        write(mouse, rate)
+
+    monkeypatch.setattr(Mouse, "set_poll_rate", slow_write)
+    full_reads = []
+    monkeypatch.setattr(Mouse, "read_state", lambda _: full_reads.append(1))
+    w._fill_profile_menu()
+    try:
+        w.profile.menu().actions()[1].trigger()
+        assert w.profile.text() == "Gaming"
+        wait(started.is_set)
+        assert w.library.active == "Desktop" and not w.pages.isEnabled()
+    finally:
+        release.set()
+    settle(w)
+    assert w.library.active == "Gaming" and w.pages.isEnabled()
+    assert not full_reads
+    assert w.pointer.poll.value() == 500
+    assert w.worker._mouse.current_dpi() == w.state.dpi
+
+
+def test_manual_profile_recovers_partial_write(window, monkeypatch):
+    from hydra_control.mouse import Mouse, MouseError
+
+    w = window
+    w._store_profile("Desktop")
+    w.library.profiles["Gaming"] = dict(w.library.profiles["Desktop"], poll_rate=500, sleep_minutes=4)
+
+    def fail(mouse, minutes):
+        raise MouseError("Sleep setting rejected")
+
+    monkeypatch.setattr(Mouse, "set_sleep_minutes", fail)
+    w._use_profile("Gaming")
+    settle(w)
+    assert w.library.active == "Desktop" and w.profile.text() == "Desktop *"
+    assert w.profile.isEnabled() and w.pages.isEnabled()
+    assert w.pointer.poll.value() == w.state.poll_rate == 500
+    assert "rejected" in w.toast.text()

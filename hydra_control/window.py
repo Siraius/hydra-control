@@ -3,6 +3,7 @@ import os
 import queue
 import sys
 import time
+from dataclasses import replace
 
 from PySide6.QtCore import (
     QFileSystemWatcher, QObject, QProcess, QSize, QSocketNotifier, Qt, QThread, QTimer, Signal)
@@ -123,6 +124,7 @@ class MainWindow(QMainWindow):
         self.state = None
         self.backup_path = backup_path  # None (demo mode) keeps no backup file
         self.connected = False
+        self.pending_profile = None
         self.busy = False
         self._restore_shown = []
         self.tray = self.server = None
@@ -508,6 +510,15 @@ class MainWindow(QMainWindow):
         self.worker.submit(job, callback, reopen=reopen)
 
     def _idle(self):
+        # A successful switch clears the preview in its completion callback.
+        # If the worker failed mid-write, recover the actual settings once.
+        if self.pending_profile is not None:
+            self.pending_profile = None
+            self.set_switching(False)
+            self._show_profile()
+            if self.connected and not self.quitting:
+                self._submit(lambda m: m.read_state(), self._show)
+                return
         self.busy = False
         self._render_busy()
         self._release_ui()
@@ -1045,11 +1056,11 @@ class MainWindow(QMainWindow):
     def _show_profile(self):
         if self.pages is None:
             return
-        name = self.library.active
+        name = self.pending_profile or self.library.active
         text = "Profiles"
         if name:
             text = name if len(name) <= 16 else name[:15] + "…"
-            if not library.matches(self.library.profiles[name], self.state):
+            if not self.pending_profile and not library.matches(self.library.profiles[name], self.state):
                 text += " *"
         self.profile.setText(text)
         self.profile.setToolTip(f"{name}: the mouse has changes not saved in this profile"
@@ -1128,24 +1139,35 @@ class MainWindow(QMainWindow):
         profile = self.library.return_to["settings"] if restore else self.library.profiles[name]
         path = self.backup_path
         cached = self.state
+        refresh_first = self.busy
+        if not automatic:
+            self.pending_profile = name
+            self.set_switching(True)
+            self._show_profile()
         needed = [m for i in library.profile_macros(profile)
                   if (m := self.library.macros.get(i)) and m.steps]
 
         def job(m):
-            # Automatic switches use the latest synchronized settings. The setters
-            # verify writes, so changing one action need not read every button twice.
-            state = cached if automatic else m.read_state()
+            # A queued write can invalidate the cache. Otherwise only the DPI
+            # button changes settings independently of the editor.
+            state = cached
+            if refresh_first:
+                state = m.read_state()
+            elif not automatic and "dpi" in profile:
+                state = replace(cached, dpi=m.optional(m.current_dpi))
             if path:
                 backup.save_once(state.buttons, path)
             for macro in needed:
                 self._store_macro(m, macro)
             result = library.apply_profile(m, profile, state)
-            if needed and automatic:
+            if needed:
                 result.macro_memory = m.optional(m.macro_memory)
             return result
 
         def finished(result):
             if not automatic:
+                self.pending_profile = None
+                self.set_switching(False)
                 self.auto.manual()
             if restore:
                 self.library.return_to = None
@@ -1153,12 +1175,10 @@ class MainWindow(QMainWindow):
             self._save_library()
             if automatic:
                 self.auto.finish()
-                self._show(result, profile_only=True)
+            self._show(result, profile_only=True)
             self._notify("Previous settings restored" if restore else f"Switched to {name}")
         self._notify("Restoring previous settings…" if restore else f"Switching to {name}…")
         self._submit(job, finished)
-        if not automatic:
-            self._submit(lambda m: m.read_state(), self._show)
 
     def _restore_all(self):
         if QMessageBox.question(
