@@ -1,6 +1,6 @@
 """Saved profiles and macros, kept in one file on this computer."""
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from . import actions, macros
 from .mouse import Dpi, Light, HYPERSHIFT
@@ -57,24 +57,32 @@ def store_macro(mouse, macro):
 
 def apply_profile(mouse, profile, state):
     """Write only what differs from `state`, the mouse's present settings."""
+    result = replace(state, buttons=dict(state.buttons))
     for key, wanted in profile["buttons"].items():
         key, wanted = int(key, 16), bytes.fromhex(wanted)
         if state.buttons.get(key) not in (None, wanted):
             mouse.set_button(key, wanted)
+            result.buttons[key] = wanted
     now = snapshot(state)
     if "dpi" in profile and profile["dpi"] != now.get("dpi"):
         d = profile["dpi"]
-        mouse.set_dpi(Dpi([tuple(s) for s in d["stages"]], d["active"]))
+        result.dpi = Dpi([tuple(s) for s in d["stages"]], d["active"])
+        mouse.set_dpi(result.dpi)
     if "poll_rate" in profile and profile["poll_rate"] != now.get("poll_rate"):
         mouse.set_poll_rate(profile["poll_rate"])
+        result.poll_rate = profile["poll_rate"]
     if "sleep_minutes" in profile and profile["sleep_minutes"] != now.get("sleep_minutes"):
         mouse.set_sleep_minutes(profile["sleep_minutes"])
+        result.sleep_minutes = profile["sleep_minutes"]
     if "scroll" in profile and profile["scroll"] != now.get("scroll"):
         mouse.set_scroll(**profile["scroll"])
+        result.scroll = profile["scroll"]
     for zone, light in profile.get("lights", {}).items():
         if light != now.get("lights", {}).get(zone):
             effect, color, brightness = light
             mouse.set_light(int(zone), Light(effect, tuple(color), brightness))
+            result.lights = {**(result.lights or {}), int(zone): mouse.light(int(zone))}
+    return result
 
 
 class Library:
@@ -83,6 +91,9 @@ class Library:
         self.profiles, self.active, self.macros = {}, None, {}
         self.on_mouse = set()  # ids the mouse's buttons use, perhaps from other software
         self.problem = ""
+        self.links = {}  # app identifier -> [profile name, trigger]
+        self.automatic = False
+        self.return_to = None
         if path and path.exists():
             try:
                 data = json.loads(path.read_text())
@@ -92,6 +103,21 @@ class Library:
                     profile_macros(p)
                 self.profiles, self.active = data["profiles"], data["active"]
                 self.macros = {m.id: m for m in macros}
+                links = data.get("links", {})
+                if isinstance(links, dict):
+                    self.links = {app: rule for app, rule in links.items()
+                                  if app and isinstance(rule, list) and len(rule) == 2
+                                  and isinstance(rule[0], str) and rule[0] in self.profiles
+                                  and rule[1] in ("focus", "running")}
+                self.automatic = bool(self.links) and data.get("automatic") is True
+                saved = data.get("return_to")
+                if isinstance(saved, dict) and isinstance(saved.get("settings"), dict):
+                    try:
+                        profile_macros(saved["settings"])
+                        if saved.get("name") is None or isinstance(saved["name"], str):
+                            self.return_to = saved
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        self.problem = "Could not read the settings saved before automatic switching."
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 kept = path.with_suffix(".unreadable.json")
                 path.replace(kept)
@@ -109,8 +135,18 @@ class Library:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"active": self.active, "profiles": self.profiles,
+                                   "links": self.links, "automatic": self.automatic,
+                                   "return_to": self.return_to,
                                    "macros": [asdict(m) for m in self.macros.values()]}, indent=1))
         tmp.replace(self.path)
+
+    def relink(self, old, new=None):
+        self.links = {app: [new if name == old else name, mode]
+                      for app, (name, mode) in self.links.items() if name != old or new}
+        if not self.links:
+            self.automatic = False
+        if self.return_to and self.return_to.get("name") == old:
+            self.return_to["name"] = new
 
     def new_macro(self):
         names = {m.name for m in self.macros.values()}
@@ -131,5 +167,7 @@ class Library:
         """What would break without this macro, in words."""
         users = [button_name(k & 0xFF) + (" (Hypershift)" if k & HYPERSHIFT else "")
                  for k, a in buttons.items() if actions.macro_id(a) == macro_id]
+        if self.return_to and macro_id in profile_macros(self.return_to["settings"]):
+            users.append("the settings to restore after automatic switching")
         return users + [f"the profile {n}" for n, p in self.profiles.items()
                         if macro_id in profile_macros(p)]

@@ -74,6 +74,7 @@ def main():
         window.use_updater(Updater(folder, storage.LOGS / "update.log", window))
     if not args.demo:
         window.server = tray.listen(window)
+        window.auto.sync()
     if QSystemTrayIcon.isSystemTrayAvailable():
         window.tray = tray.create(window)
         window.tray.show()

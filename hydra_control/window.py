@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import actions, backup, library, macros, theme
+from .auto_profiles import AutomaticProfiles
 from .macro_page import MacroPage
 from .mouse import HYPERSHIFT, MouseAsleep, MouseError, parse_plate_event
 from .pages import ButtonsPage, LightingPage, PointerPage, ScrollPage
@@ -128,6 +129,7 @@ class MainWindow(QMainWindow):
         self.pointer = PointerPage()
         self.scroll = ScrollPage()
         self.lighting = LightingPage()
+        self.auto = AutomaticProfiles(self)
         self.settings = Settings(self)
         self.settings.test_dpi.clicked.connect(lambda: self._show_dpi_popup(self.state.dpi))
         self._osd_request = None
@@ -307,6 +309,8 @@ class MainWindow(QMainWindow):
 
     def _set_connected(self, on):
         self.connected = on
+        if on:
+            self.auto.schedule()
         self._sync_timers()
         self.body.setCurrentIndex(1 if on else 0)
         self.nav.setVisible(on)
@@ -632,6 +636,7 @@ class MainWindow(QMainWindow):
                 dpi = None
             self.dpi_timer.setInterval(10000 if dpi is None and self._out_of_sight() else 1000)
             if woke and self.connected:
+                self.auto.schedule()
                 if self.state.battery is None:
                     self._check_battery()
                 else:
@@ -699,6 +704,8 @@ class MainWindow(QMainWindow):
             self.tray.setToolTip(f"Hydra Control · {self.info.text()} · {self.battery.text()}\n{text}")
 
     def _show_battery(self, percent, charging):
+        if self.mouse_asleep:
+            self.auto.schedule()
         self.battery_last = time.monotonic()
         self.mouse_asleep = False
         self.state.battery_checked = time.strftime("%H:%M:%S")
@@ -708,13 +715,14 @@ class MainWindow(QMainWindow):
         self._battery_tooltip()
         self._schedule_battery()
 
-    def _show(self, s):
+    def _show(self, s, *, profile_only=False):
         if self.connected:
             self._dpi_changed(self.state.dpi, s.dpi)
         self.state = s
         self.library.on_mouse = {actions.macro_id(a) for a in s.buttons.values()} - {None}
-        self._show_connection()
-        self._show_battery(s.battery, s.charging)
+        if not profile_only:
+            self._show_connection()
+            self._show_battery(s.battery, s.charging)
         self.buttons.show_state(s.buttons)
         self._follow_plate(s.plate)
         self.pointer.show_dpi(s.dpi)
@@ -725,6 +733,8 @@ class MainWindow(QMainWindow):
         self.macros.show_memory(s.macro_memory)
         self._show_profile()
         self._remember()
+        if profile_only:
+            return
         self._set_connected(True)
         if self.devices and s.connection != self.devices[0][0]:
             self.rescan.start(10000)
@@ -738,6 +748,13 @@ class MainWindow(QMainWindow):
                                lambda: self.pointer.show_sleep(sleep)]
 
     def _failed(self, message, lost):
+        if self.auto.switching:
+            self.auto.finish(message)
+            if lost:
+                self.auto.problem = ""
+                self.auto.last = object()
+            if not lost:
+                self._submit(lambda m: m.read_state(), self._show)
         self.reading_dpi = False
         if lost or not self.connected:
             self.checking_battery = False
@@ -895,6 +912,9 @@ class MainWindow(QMainWindow):
             a = menu.addAction(f"Save changes to {shown}", lambda: self._store_profile(lib.active))
             a.setEnabled(not library.matches(lib.profiles[lib.active], self.state))
         menu.addAction("Save as new profile…", self._new_profile)
+        menu.addAction("Automatic profiles…", self.auto.configure)
+        if self.auto.problem:
+            menu.addAction("Retry automatic switching", self.auto.retry)
         if lib.active:
             menu.addAction(f"Rename {shown}…", self._rename_profile)
             menu.addAction(f"Delete {shown}…", self._delete_profile)
@@ -913,6 +933,8 @@ class MainWindow(QMainWindow):
         return name
 
     def _store_profile(self, name):
+        if name != self.library.active:
+            self.auto.manual()
         self.library.profiles[name] = library.snapshot(self.state)
         self.library.active = name
         if self._save_library():
@@ -927,6 +949,9 @@ class MainWindow(QMainWindow):
         lib = self.library
         if name := self._ask_name("Rename profile", lib.active):
             lib.profiles = {name if n == lib.active else n: p for n, p in lib.profiles.items()}
+            if self.auto.last == lib.active:
+                self.auto.last = name
+            lib.relink(lib.active, name)
             lib.active = name
             self._save_library()
             self._show_profile()
@@ -936,31 +961,47 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, "Delete profile", f"Delete {name}? The settings on your "
                                 "mouse stay as they are.") == QMessageBox.Yes:
             del self.library.profiles[name]
+            self.library.relink(name)
+            self.auto.sync()
             self.library.active = None
             self._save_library()
             self._show_profile()
 
-    def _use_profile(self, name):
-        profile, path = self.library.profiles[name], self.backup_path
+    def _use_profile(self, name, *, automatic=False, restore=False):
+        profile = self.library.return_to["settings"] if restore else self.library.profiles[name]
+        path = self.backup_path
+        cached = self.state
         needed = [m for i in library.profile_macros(profile)
                   if (m := self.library.macros.get(i)) and m.steps]
 
         def job(m):
-            state = m.read_state()
+            # Automatic switches use the latest synchronized settings. The setters
+            # verify writes, so changing one action need not read every button twice.
+            state = cached if automatic else m.read_state()
             if path:
                 backup.save_once(state.buttons, path)
             for macro in needed:
                 self._store_macro(m, macro)
-            library.apply_profile(m, profile, state)
+            result = library.apply_profile(m, profile, state)
+            if needed and automatic:
+                result.macro_memory = m.optional(m.macro_memory)
+            return result
 
-        def finished(_):
-            self.library.active = name
+        def finished(result):
+            if not automatic:
+                self.auto.manual()
+            if restore:
+                self.library.return_to = None
+            self.library.active = name if name in self.library.profiles else None
             self._save_library()
-            self._notify(f"Switched to {name}")
-        self._notify(f"Switching to {name}…")
+            if automatic:
+                self.auto.finish()
+                self._show(result, profile_only=True)
+            self._notify("Previous settings restored" if restore else f"Switched to {name}")
+        self._notify("Restoring previous settings…" if restore else f"Switching to {name}…")
         self._submit(job, finished)
-        # Read everything back, so the app shows the truth even if a step failed.
-        self._submit(lambda m: m.read_state(), self._show)
+        if not automatic:
+            self._submit(lambda m: m.read_state(), self._show)
 
     def _restore_all(self):
         if QMessageBox.question(
@@ -971,6 +1012,7 @@ class MainWindow(QMainWindow):
         path = backup.settings_path(self.backup_path)
 
         def finished(_):
+            self.auto.manual()
             self.library.active = None
             self._save_library()
             self._notify("Original settings restored")
@@ -998,6 +1040,7 @@ class MainWindow(QMainWindow):
             e.ignore()
             self.hide()  # stays in the tray until Quit
             return
+        self.auto.stop()
         self.timer.stop()
         self.dpi_timer.stop()
         self.quitting = True

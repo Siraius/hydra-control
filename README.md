@@ -27,6 +27,35 @@ It talks to the mouse directly, so it needs no OpenRazer driver and no backgroun
 
 ![The Macros page, with the steps of a macro](docs/macros.png)
 
+## Automatic profiles
+
+On KDE Plasma 6, including Wayland, open **Profiles → Automatic profiles…**.
+The top bar shows the current profile name in place of **Profiles** when one is selected.
+If you have no profiles yet, Hydra asks you to save the current settings first.
+
+1. Launch the app or game. Click **Detect apps** and pick its identifier, or type its
+   exact app ID, window class or executable name. For Steam games, choose a game-specific
+   identifier such as `steam_app_123456` when available. Linking a shared launcher
+   or executable can match several games.
+2. Pick a saved profile. Choose **While focused** to switch back when you Alt+Tab,
+   or **While running** to keep that profile after you switch windows.
+3. Click **Add link**. Repeat for other apps, then click **Save rules**.
+   Click a saved row to edit it. Uncheck **Switch profiles automatically** and
+   save to pause switching without removing your links.
+
+A focused match takes priority. Otherwise the first matching **While running** link
+in the list wins. Hydra waits about 700 ms for window changes to settle and defers
+switching while you have pending edits. When no rule applies, it restores the settings
+from before the first switch, including the selected DPI stage. Selecting a profile
+manually overrides the current match until the target profile changes.
+
+Switching works in the tray. Hydra listens to KWin events and starts tracking a running
+app when it sees a normal window. If Linux allows process tracking, the rule lasts
+until that window's process exits, even after the window closes. Otherwise it lasts
+until the last matching window closes. Apps already hidden in their own tray at
+Hydra startup need to show a window once. Quitting Hydra leaves the current settings
+on the mouse. Hydra checks the rules and saved restore point again at next launch.
+
 ## Settings
 
 Click the **Settings** gear at the top right to see the running version and the latest mouse readings.
@@ -169,7 +198,7 @@ Rollback switches the app code only.
 |---|---|
 | `backups/original-buttons.json` | Your mappings from before the app first changed any. **Restore original mappings** puts them back. |
 | `backups/original-settings.json` | Everything the mouse reported when the app first connected: buttons, macros on them, pointer, scroll wheel and lighting. Made before anything can be changed, and never overwritten. **Restore original settings** in the profile menu puts it back. |
-| `config/library.json` | Your profiles and macros. |
+| `config/library.json` | Profiles, macros, app links and the settings to restore after automatic switching. |
 
 ## Limits
 
@@ -242,6 +271,7 @@ Pushes to main, pull requests and the weekly job test without publishing.
 | `hydra_control/mouse.py` | The mouse's commands |
 | `hydra_control/actions.py`, `macros.py` | Button action and macro formats |
 | `hydra_control/library.py` | Profiles and saved macros |
+| `hydra_control/auto_profiles.py`, `app_watch.py` | Automatic switching rules and KDE window events |
 | `hydra_control/window.py`, `pages.py`, `macro_page.py`, `stage.py` | The interface |
 | `hydra_control/demo.py` | The simulated mouse |
 
