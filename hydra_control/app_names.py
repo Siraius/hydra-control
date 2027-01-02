@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+from functools import cached_property
 
 
 def _read(path):
@@ -40,6 +41,11 @@ class AppNames:
         dirs = (os.getenv("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
         self.desktops = [Path(root) / "applications" for root in [data, *dirs] if root]
 
+    @cached_property
+    def games(self):
+        from .game_names import game_names
+        return game_names()
+
     def title(self, key):
         if key not in self.cache:
             self.cache[key] = self._resolve(key)
@@ -57,6 +63,10 @@ class AppNames:
             if game == "1422450":
                 return "Deadlock"
             return f"Steam game {game}"
+        if key.casefold() in ("battle.net", "battle.net.exe", "battle.net launcher.exe"):
+            return "Battle.net"
+        if title := self.games.get(key.casefold()):
+            return title
         if "/" not in key:
             for folder in self.desktops:
                 entry = _read(folder / f"{key}.desktop")
@@ -71,7 +81,8 @@ class AppNames:
     def choices(self, watch):
         """Prefer a game-specific class over a shared Wine or Steam executable."""
         def rank(key):
-            return (not steam_id(key), key.count(".") < 2, key.lower().endswith(".exe"),
+            return (not steam_id(key), key.casefold() not in self.games,
+                    key.count(".") < 2, key.lower().endswith(".exe"),
                     -len(key), key.casefold(), key)
 
         groups = [names for _, names in watch.windows if names]

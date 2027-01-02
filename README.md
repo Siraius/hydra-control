@@ -34,12 +34,27 @@ The top bar shows the current profile name in place of **Profiles** when one is 
 If you have no profiles yet, Hydra asks you to save the current settings first.
 
 1. Launch the app or game. Click **Add app**, search for its name and click **Add**.
-   Hydra looks up names locally using Steam libraries and desktop shortcuts. It uses
-   the original identifier to match the app. Hover over a name to see that identifier.
+   Hydra uses the original identifier to match the app. Hover over a name to see it.
 2. Choose a profile in the app's row. Pick **While focused** to switch back when you
    Alt+Tab, or **While running** to keep the profile when you switch windows.
 3. Use **••• → Rename** to customize a name or **Remove** to unlink an app. Click
    **Save changes** when done. Uncheck **Enabled** and save to pause all switching.
+
+The editor looks up names locally when you open it. It checks desktop shortcuts,
+Steam manifests and these launcher records, including standard Heroic and Lutris
+Flatpak locations.
+
+- **Heroic** uses Epic, GOG, Amazon and sideloaded game metadata where an executable
+  is available. GOG and Amazon games may need their local game metadata files.
+- **Lutris** uses the installed games in its read-only database plus executable
+  paths and Wine prefixes from game configuration files.
+- **Battle.net** uses known Blizzard product codes from the Agent's local
+  `product.db`. Hydra checks the default Wine prefix, `WINEPREFIX`, common
+  Battle.net folders under `~/Games` and prefixes found in Lutris and Heroic
+  settings. Custom locations and some games may need a manual name.
+
+Hydra only lists open windows. It skips ambiguous executable names when assigning
+game titles. You can still use **Rename** if a launcher reports an unexpected name.
 
 If detection misses a game, choose **Add app → Enter ID manually** and enter its
 exact app ID, window class or executable name. Prefer a game-specific ID over
