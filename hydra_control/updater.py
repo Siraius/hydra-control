@@ -17,8 +17,9 @@ _MESSAGES = {
 
 def update_folder(installed=Path(__file__).parents[1]):
     """Only installed copies have a version marker and bundled update tools."""
-    if all((installed / name).is_file() for name in ("version", "update.sh", "release.py")):
-        return installed
+    if all((installed / name).is_file() for name in ("version", "release.py")):
+        if (installed.parent / "update.sh").is_file() and installed.name == "app":
+            return installed.parent
     return None
 
 

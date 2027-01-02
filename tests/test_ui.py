@@ -387,3 +387,29 @@ def test_six_button_plate_positions(window):
             pos = QPointF(dx + (171 + 94 * col) * scale, dy + (210 + 80 * row) * scale)
             QTest.mouseClick(stage, Qt.LeftButton, pos=pos.toPoint())
             assert stage.current == bid
+
+
+def test_wayland_dpi_preview_and_background(window, monkeypatch):
+    messages = []
+    monkeypatch.setattr(QApplication, "platformName", lambda: "wayland")
+    monkeypatch.setattr(window, "_plasma_osd", lambda text: messages.append(text) or True)
+    window.dpi_timer.stop()
+    window.transport.sent.clear()
+    window.settings_button.click()
+    window.settings.test_dpi.click()
+    assert messages == ["DPI 1,600"] and not window.transport.sent
+    window.settings.close()
+    window.hide()
+    press_dpi_button(window.transport, 3200)
+    window._check_dpi()
+    wait(lambda: not window.reading_dpi)
+    assert messages == ["DPI 1,600", "DPI 3,200"]
+    assert not window.popup.isVisible() and not window.isVisible()
+
+
+def test_kde_osd_unavailable(window, monkeypatch):
+    monkeypatch.setattr(QApplication, "platformName", lambda: "wayland")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.setattr(window, "_plasma_osd", lambda text: False)
+    window._show_dpi_popup(window.state.dpi)
+    assert window.popup.isVisible() and window.popup.text() == "DPI 1,600"

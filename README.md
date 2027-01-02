@@ -40,6 +40,11 @@ Closing the window leaves Hydra Control in the system tray. Click the icon to op
 or right-click it and choose **Quit** to exit. It has no separate background service.
 
 A brief popup shows the active DPI when you change it in the app or with the mouse buttons.
+On KDE Plasma Wayland, Hydra Control asks Plasma to display a mouse icon and the DPI
+through its native on-screen display. Plasma controls the position, theme and duration.
+If the service is unavailable, Hydra Control falls back to its own popup on KDE.
+Use **Settings → Test DPI popup** to preview the current reading without changing the mouse.
+
 In the tray, Hydra Control checks live DPI once a second and pauses routine battery and plate
 checks. Rapid presses between checks can appear as one change. If the mouse stops answering,
 checks slow to once every ten seconds. Uncheck **Monitor DPI in background** in the tray menu
@@ -74,13 +79,13 @@ This trusts GitHub and the repository's release permissions. There is no separat
 GitHub Actions runs the test suite before publishing. Your computer checks dependencies and
 opens an offscreen window with a simulated mouse before switching versions. If the app needs
 a new package or device rule, use the manual command below so you can approve it.
-The latest automatic check is logged in `~/.config/hydra-control/update.log` by default.
+The latest automatic check is logged in `~/.local/share/hydra-control/logs/update.log` by default.
 
 ```bash
 bash ~/.local/share/hydra-control/update.sh
 ```
 
-One previous installation stays in `~/.local/share/hydra-control.previous`. To roll back,
+One previous installation stays in `~/.local/share/hydra-control/previous`. To roll back,
 quit the app, run the following command and reopen it. The updater skips the reverted version.
 Run the same command again to switch forward.
 
@@ -113,14 +118,31 @@ To look around without a mouse:
 
 ## Your settings
 
-Settings are saved on the mouse, so they work without the app open. These files are kept in
-`~/.config/hydra-control/`:
+Settings saved on the mouse work without the app open. Hydra Control keeps its own files
+in `~/.local/share/hydra-control/`.
+
+```text
+app/            Current application and update code
+previous/       One rollback copy, when available
+config/         Profiles, macros and update preferences
+backups/        Original mouse settings and button mappings
+logs/           Update log
+update.sh       Manual updates and rollback
+uninstall.sh    Remove the app while preserving config and backups
+```
+
+The launcher, desktop entry, icon and udev rule stay in their standard Linux locations.
+Upgrading from 0.7 moves known files from `$XDG_CONFIG_HOME/hydra-control` (normally
+`~/.config/hydra-control`) and retires the older sibling rollback directory. Restart to
+finish migration after an automatic update. Unknown files stay in place. If two files
+conflict, the existing destination wins and the older copy is saved under `backups/legacy-*`.
+Rollback switches the app code only.
 
 | File | Contents |
 |---|---|
-| `original-buttons.json` | Your mappings from before the app first changed any. **Restore original mappings** puts them back. |
-| `original-settings.json` | Everything the mouse reported when the app first connected: buttons, macros on them, pointer, scroll wheel and lighting. Made before anything can be changed, and never overwritten. **Restore original settings** in the profile menu puts it back. |
-| `library.json` | Your profiles and macros. |
+| `backups/original-buttons.json` | Your mappings from before the app first changed any. **Restore original mappings** puts them back. |
+| `backups/original-settings.json` | Everything the mouse reported when the app first connected: buttons, macros on them, pointer, scroll wheel and lighting. Made before anything can be changed, and never overwritten. **Restore original settings** in the profile menu puts it back. |
+| `config/library.json` | Your profiles and macros. |
 
 ## Limits
 
@@ -149,12 +171,33 @@ QT_QPA_PLATFORM=offscreen python3 -m pytest
 To install a development checkout locally, run `bash install.sh --local`. Installed copies
 follow stable releases. A development session run directly from source never auto-updates.
 
-**Publishing.** Set `__version__` in `hydra_control/__init__.py` to a new major.minor.patch
-version. Push its matching tag (for example `v0.7.0`) to trigger publication. CI checks the
-tag, installs the runtime archive on Arch, runs the full suite and checks removal. Only when
-these checks and lint pass does the publish job upload that same ZIP to GitHub Releases.
+## Versioning
+
+Hydra Control follows [Semantic Versioning](https://semver.org/) with three numbers,
+`MAJOR.MINOR.PATCH`. Compatibility covers saved profiles and backups, the command line,
+and the supported installation and update paths.
+
+| Change | Next version | Example |
+|---|---|---|
+| Compatible fix or performance improvement | Increment PATCH | `0.8.0` → `0.8.1` |
+| New feature or automatic data migration | Increment MINOR and reset PATCH | `0.8.1` → `0.9.0` |
+| Breaking change after 1.0 | Increment MAJOR and reset MINOR and PATCH | `1.3.2` → `2.0.0` |
+
+During initial development, breaking changes increment MINOR and require migration notes.
+Reserve `1.0.0` for the first stable compatibility commitment. Use the highest applicable
+increment once per release. Documentation-only edits need no release. Compare numbers
+numerically, so `0.10.0` follows `0.9.0`. Never reuse a published version or move its tag.
+
+### Publishing
+
+Set `__version__` in `hydra_control/__init__.py` and push the matching annotated Git tag, such as
+`v0.8.0`. The tag message becomes the release notes. Only plain three-part numbers without leading zeros qualify for automatic updates.
+CI checks that the tag matches the app, installs the runtime archive on Arch, runs the full
+suite and checks removal. After the checks and lint pass, the publish job verifies the
+version is newer than the latest stable release and uploads that same ZIP to GitHub Releases.
 Pushes to main, pull requests and the weekly job test without publishing.
-For the initial transition, publish the tag before rolling the new installer out on main.
+
+### Project files
 
 | Path | Purpose |
 |---|---|

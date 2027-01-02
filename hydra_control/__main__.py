@@ -1,7 +1,9 @@
 import argparse
+import os
+from pathlib import Path
 import sys
 
-from . import __version__, actions, backup
+from . import __version__, actions, backup, storage
 from .demo import DemoTransport
 from .mouse import HYPERSHIFT, PLATE_2, PLATE_6, PLATE_12, TOP, Mouse, MouseError
 
@@ -34,6 +36,10 @@ def print_status(open_mouse):
 
 
 def main():
+    # Restart from the legacy launcher can still have the old PYTHONPATH.
+    if Path(__file__).parent == storage.ROOT / "hydra_control" and Path(__file__).parent.is_symlink():
+        os.environ["PYTHONPATH"] = str(storage.ROOT / "app")
+        os.execv(sys.executable, [sys.executable, "-P", "-m", "hydra_control", *sys.argv[1:]])
     p = argparse.ArgumentParser(prog="hydra-control", description="Settings for the Razer Naga V3 Pro")
     p.add_argument("--demo", action="store_true", help="use a simulated mouse")
     p.add_argument("--status", action="store_true",
@@ -57,11 +63,13 @@ def main():
     app.setDesktopFileName("hydra-control")
     if not args.demo and tray.show_running():
         return 0  # it's already open or in the tray
+    if not args.demo:
+        storage.finish_upgrade()
     theme.apply(app)
     path = None if args.demo else backup.default_path()
-    window = MainWindow(open_mouse, path, Library(path and path.with_name("library.json")))
+    window = MainWindow(open_mouse, path, Library(path and storage.CONFIG / "library.json"))
     if not args.demo and (folder := update_folder()):
-        window.use_updater(Updater(folder, path.with_name("update.log"), window))
+        window.use_updater(Updater(folder, storage.LOGS / "update.log", window))
     if not args.demo:
         window.server = tray.listen(window)
     if QSystemTrayIcon.isSystemTrayAvailable():

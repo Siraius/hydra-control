@@ -91,4 +91,13 @@ jobs:
       - name: Publish tested archive
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" hydra-control.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          python3 - "$latest" "$GITHUB_REF_NAME" <<'PYTHON'
+          import sys
+          def number(tag):
+              return tuple(map(int, tag.removeprefix("v").split(".")))
+          if number(sys.argv[2]) <= number(sys.argv[1]):
+              sys.exit("Release version must be newer than " + sys.argv[1])
+          PYTHON
+          gh release create "$GITHUB_REF_NAME" hydra-control.zip --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag

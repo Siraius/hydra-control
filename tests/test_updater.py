@@ -49,10 +49,12 @@ def test_restart_button(window, monkeypatch):
 def test_update_folder(tmp_path):
     assert update_folder(tmp_path) is None
     script(tmp_path, "")
-    (tmp_path / "release.py").touch()
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / "release.py").touch()
     assert update_folder(tmp_path) is None
-    (tmp_path / "version").write_text("0.7.0")
-    assert update_folder(tmp_path) == tmp_path
+    (app_dir / "version").write_text("0.8.0")
+    assert update_folder(app_dir) == tmp_path
 
 
 @pytest.mark.parametrize("code, result", [(0, "No pending"), (15, "Unable to reach"), (10, "installed")])

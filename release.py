@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,9 +16,10 @@ import zipfile
 REPO = "Siraius/hydra-control"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ASSET = "hydra-control.zip"
-APP = Path.home() / ".local/share/hydra-control"
-PREVIOUS = APP.with_suffix(".previous")
-CONFIG = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "hydra-control"
+ROOT = Path.home() / ".local/share/hydra-control"
+APP = ROOT / "app"
+PREVIOUS = ROOT / "previous"
+CONFIG = ROOT / "config"
 SKIP = CONFIG / "skipped-update"
 LIMIT = 8 * 1024 * 1024
 FILES = {"install.sh", "update.sh", "uninstall.sh", "release.py",
@@ -87,7 +87,7 @@ def download(info, dest):
 
 def retire_source():
     """Only trash a clean default checkout. Never recursively delete user repositories."""
-    source = APP.parent / "hydra-control-source"
+    source = ROOT.parent / "hydra-control-source"
     if (source.is_symlink() or not (source / ".git").is_dir() or (source / ".git").is_symlink()
             or read(PREVIOUS / "source") != str(source)):
         return
@@ -120,10 +120,6 @@ def retire_source():
 def undo():
     if not PREVIOUS.is_dir():
         raise ValueError("No previous installation available")
-    # Give a pre-release installation a way to switch forward again.
-    if (PREVIOUS / "source").exists():
-        for name in ("release.py", "update.sh", "uninstall.sh"):
-            shutil.copy2(APP / name, PREVIOUS / name)
     current = installed(APP)
     target = installed(PREVIOUS)
     swap = APP.with_suffix(".swap")
@@ -151,7 +147,9 @@ def update(mode):
         raise ValueError("Expected a stable release")
     latest = tag[1:]
     number = version(latest)
-    if APP.exists() and (number <= version(installed(APP)) or latest == read(SKIP)):
+    current = APP if APP.is_dir() else ROOT
+    if (current / "hydra_control").is_dir() and (
+            number <= version(installed(current)) or latest == read(SKIP)):
         print("No pending updates.")
         return 0
     with tempfile.TemporaryDirectory() as temp:

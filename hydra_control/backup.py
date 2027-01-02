@@ -1,15 +1,12 @@
 """Keep a copy of the mouse's settings as they were before this app changed any."""
 import json
-import os
-from pathlib import Path
 
-from . import library
+from . import library, storage
 from .mouse import MouseError
 
 
 def default_path():
-    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(base) / "hydra-control" / "original-buttons.json"
+    return storage.BACKUPS / "original-buttons.json"
 
 
 def save_once(buttons, path):

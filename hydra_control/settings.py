@@ -45,6 +45,7 @@ class Settings(QDialog):
         self.grid.addWidget(label("Mouse diagnostics", "heading"), 0, 0)
         self.grid.addWidget(button("Copy report", "quiet", self.copy_report), 0, 1, Qt.AlignRight)
         layout.addWidget(info)
+        self.test_dpi = button("Test DPI popup")
         self.rows = {}
         self.restart_pending = False
         updates = QFrame()
@@ -67,9 +68,14 @@ class Settings(QDialog):
         self.status.setTextFormat(Qt.PlainText)
         box.addWidget(self.status)
         layout.addWidget(updates)
-        layout.addWidget(button("Close", "", self.close), 0, Qt.AlignRight)
+        footer = QHBoxLayout()
+        footer.addWidget(self.test_dpi)
+        footer.addStretch()
+        footer.addWidget(button("Close", "", self.close))
+        layout.addLayout(footer)
 
     def show_state(self, state):
+        self.test_dpi.setEnabled(bool(state and state.dpi))
         values = diagnostics(state)
         if self.rows.keys() != values.keys():
             for pair in self.rows.values():

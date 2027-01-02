@@ -6,11 +6,12 @@ if [[ $EUID -eq 0 ]]; then
     echo "Run this as your normal user, not with sudo." >&2
     exit 1
 fi
-app="$HOME/.local/share/hydra-control"
+root="$HOME/.local/share/hydra-control"
+app="$root/app"
 bin="$HOME/.local/bin"
 
 # The previous Git updater invokes install.sh after fetching main while holding fd 9.
-if [[ -d .git && -f "$app/source" && -e /proc/self/fd/9 && ${1:-} != --local ]]; then
+if [[ -d .git && -f "$root/source" && -e /proc/self/fd/9 && ${1:-} != --local ]]; then
     exec /usr/bin/python3 -I release.py --bridge
 fi
 auto=false
@@ -34,12 +35,12 @@ if ! /usr/bin/python3 -c "$needs" 2>/dev/null || ! command -v cmp >/dev/null; th
 fi
 
 # Prepare the new copy beside the installed one and make sure it starts.
-mkdir -p "$HOME/.local/share"
+mkdir -p "$root"
 new=$(mktemp -d "$app.new.XXXXXXXX")
 trap 'rm -rf "$new"' EXIT
 mkdir "$new/hydra_control"
 install -m644 hydra_control/*.py hydra_control/*.svg "$new/hydra_control/"
-install -m644 update.sh release.py uninstall.sh "$new/"
+install -m644 release.py "$new/"
 PYTHONPATH="$new" /usr/bin/python3 -P -m hydra_control --version > "$new/version"
 if ! QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$new" /usr/bin/python3 -P -c '
 from PySide6.QtCore import QEventLoop, QTimer
@@ -85,7 +86,37 @@ if [[ -e /etc/udev/rules.d/70-naga-tuner.rules ]]; then
     sudo rm -f /etc/udev/rules.d/70-naga-tuner.rules
 fi
 
-# Keep the live copy recoverable until the staged directory is in place.
+# The data directories and command scripts stay put when versions change.
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$new" /usr/bin/python3 -P -c '
+from hydra_control.storage import migrate
+migrate()'
+install -m644 update.sh uninstall.sh "$root/"
+previous="$root/previous"
+legacy="$root/hydra_control"
+if [[ -d "$legacy" && ! -L "$legacy" ]]; then
+    if [[ -e "$app" || ! -f "$legacy/__init__.py" ]]; then
+        echo "Unexpected installation layout. Keeping both folders." >&2
+        exit 1
+    fi
+    # Stage a compatible rollback copy before retiring the old flat layout.
+    mkdir "$app"
+    cp -R "$legacy" "$app/hydra_control"
+    for file in version source commit; do
+        if [[ -f "$root/$file" ]]; then cp "$root/$file" "$app/"; fi
+    done
+    # Legacy builds put their profiles, logs and backups together. Redirect
+    # their entry point so rollback shares the migrated files.
+    if [[ -f "$app/hydra_control/__main__.py" ]]; then
+        cp "$new/hydra_control/storage.py" "$app/hydra_control/"
+        sed -i -e '1i from . import storage' \
+            -e 's/backup.default_path()/storage.BACKUPS \/ "original-buttons.json"/g' \
+            -e 's/path.with_name("library.json")/storage.CONFIG \/ "library.json"/g' \
+            -e 's/path.with_name("update.log")/storage.LOGS \/ "update.log"/g' \
+            -e 's/folder := update_folder()/folder := storage.ROOT/g' \
+            -e 's/folder := source_folder()/folder := storage.ROOT/g' \
+            "$app/hydra_control/__main__.py"
+    fi
+fi
 if [[ -d "$app" ]]; then
     old="$new.old"
     mv -T "$app" "$old"
@@ -96,11 +127,22 @@ if [[ -d "$app" ]]; then
     if diff -rq -x __pycache__ "$old/hydra_control" "$app/hydra_control" >/dev/null; then
         rm -rf "$old"
     else
-        rm -rf "$app.previous"
-        mv -T "$old" "$app.previous"
+        rm -rf "$previous"
+        mv -T "$old" "$previous"
     fi
 else
     mv -T "$new" "$app"
+fi
+if [[ -d "$legacy" && ! -L "$legacy" ]]; then
+    # The running 0.7 updater still checks this path and restarts from it.
+    rm -rf "$legacy"
+    ln -s app/hydra_control "$legacy"
+    rm -f "$root/__pycache__"/release.*.pyc
+    rmdir "$root/__pycache__" 2>/dev/null || true
+    rm -f "$root/version" "$root/source" "$root/commit" "$root/release.py"
+    if [[ -f "$root.previous/hydra_control/__init__.py" ]]; then
+        rm -rf "$root.previous"
+    fi
 fi
 
 mkdir -p "$bin" "$HOME/.local/share/applications"

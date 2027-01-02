@@ -123,6 +123,8 @@ class MainWindow(QMainWindow):
         self.scroll = ScrollPage()
         self.lighting = LightingPage()
         self.settings = Settings(self)
+        self.settings.test_dpi.clicked.connect(lambda: self._show_dpi_popup(self.state.dpi))
+        self._osd_request = None
         self.pages = QStackedWidget()
         center = QWidget()
         layout = QVBoxLayout(center)
@@ -407,10 +409,52 @@ class MainWindow(QMainWindow):
     def _dpi_changed(self, old, new):
         if not old or not new or old.stages[old.active] == new.stages[new.active]:
             return
-        x, y = new.stages[new.active]
+        self._show_dpi_popup(new)
+
+    def _show_dpi_popup(self, dpi):
+        x, y = dpi.stages[dpi.active]
         value = f"{x:,}" if x == y else f"{x:,} × {y:,}"
         text = f"DPI {value}"
-        if QApplication.platformName().startswith("wayland") and self.tray and self.tray.supportsMessages():
+        platform = QApplication.platformName()
+        if platform.startswith("wayland") or (
+                platform == "xcb" and os.getenv("XDG_SESSION_TYPE") == "wayland"):
+            if self._plasma_osd(text):
+                return
+        self._popup_fallback(text)
+
+    def _plasma_osd(self, text):
+        """Let Plasma draw over fullscreen windows without activating a Qt window."""
+        try:
+            from PySide6.QtDBus import QDBusConnection, QDBusMessage, QDBusPendingCallWatcher
+        except ImportError:
+            return False
+        bus = QDBusConnection.sessionBus()
+        if not bus.isConnected():
+            return False
+        message = QDBusMessage.createMethodCall(
+            "org.kde.plasmashell", "/org/kde/osdService", "org.kde.osdService", "showText")
+        message.setAutoStartService(False)
+        message.setArguments(["input-mouse", text])
+        request = QDBusPendingCallWatcher(bus.asyncCall(message, 600), self)
+        self._osd_request = request
+
+        def finished():
+            request.deleteLater()
+            if self._osd_request is request:
+                self._osd_request = None
+                if request.isError() and not self.quitting:
+                    self._popup_fallback(text)
+
+        if request.isFinished():
+            finished()
+        else:
+            request.finished.connect(finished)
+        return True
+
+    def _popup_fallback(self, text):
+        desktops = os.getenv("XDG_CURRENT_DESKTOP", "").lower().split(":")
+        if (QApplication.platformName().startswith("wayland") and "kde" not in desktops
+                and not os.getenv("KDE_FULL_SESSION") and self.tray and self.tray.supportsMessages()):
             self.tray.showMessage("Hydra Control", text, self.tray.NoIcon, 1500)
             return
         self.popup.setText(text)
